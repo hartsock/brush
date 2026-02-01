@@ -12,6 +12,7 @@ use crate::{
     ErrorKind, ExecutionControlFlow, ExecutionExitCode, ExecutionParameters, ExecutionResult,
     Shell, ShellFd, builtins, commands, env, error, escape,
     extensions::{self, ProcessLauncher as _, ShellExtensions, TaskSpawner as _},
+    filter::{CmdExecFilter as _, ExternalCmdParams, ExternalCommand, SimpleCmdParams},
     functions,
     interp::{self, Execute, ProcessGroupPolicy},
     openfiles::{self, OpenFiles},
@@ -418,7 +419,26 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
         clippy::missing_panics_doc,
         reason = "these unwrap calls should not panic"
     )]
-    pub async fn execute(mut self) -> Result<ExecutionSpawnResult, error::Error> {
+    pub async fn execute(self) -> Result<ExecutionSpawnResult, error::Error> {
+        // Create filter params with lazy arg conversion - no allocation unless filter inspects args
+        let filter_params = SimpleCmdParams::from_command_args(
+            &*self.shell,
+            self.command_name.as_str(),
+            &self.args,
+        );
+
+        crate::with_filter!(
+            self.shell,
+            cmd_exec_filter,
+            pre_simple_cmd,
+            post_simple_cmd,
+            filter_params,
+            self.execute_impl().await
+        )
+    }
+
+    /// Internal implementation of command execution (called after pre-filter).
+    async fn execute_impl(mut self) -> Result<ExecutionSpawnResult, error::Error> {
         // First see if it's the name of a builtin.
         let builtin = self.shell.builtins().get(&self.command_name).cloned();
 
@@ -463,7 +483,7 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
         };
 
         if let Some(path) = path {
-            self.execute_via_external(&path)
+            self.execute_via_external(&path).await
         } else {
             // Bash updates $_ even when the command is not found, so mirror
             // that here before reporting the error.
@@ -651,24 +671,56 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
         result
     }
 
-    fn execute_via_external(self, path: &Path) -> Result<ExecutionSpawnResult, error::Error> {
-        let mut shell = self.shell;
+    async fn execute_via_external(self, path: &Path) -> Result<ExecutionSpawnResult, error::Error> {
+        // Build an ExternalCommand for the filter to inspect/modify.
+        let mut ext_cmd = ExternalCommand::new(path);
+        for arg in &self.args[1..] {
+            if let CommandArg::String(s) = arg {
+                ext_cmd.arg(s);
+            }
+        }
+
+        // Extract fields from self before creating params (which borrows shell).
         let last_arg = Self::take_last_arg(&self.args);
+        let mut shell = self.shell;
+        let command_name = self.command_name;
+        let params = self.params;
+        let process_group_id = self.process_group_id;
+        let argv0 = self.argv0;
 
-        let cmd_context = ExecutionContext::new(&mut shell, self.command_name, self.params);
+        // Create filter params.
+        let filter_params = ExternalCmdParams::new(&shell, ext_cmd);
 
-        let result = execute_external_command(
-            cmd_context,
-            path,
-            self.process_group_id,
-            self.argv0.as_deref(),
-            &self.args[1..],
-        );
+        crate::with_filter!(
+            shell,
+            cmd_exec_filter,
+            pre_external_cmd,
+            post_external_cmd,
+            filter_params,
+            p => {
+                // Extract the (possibly modified) command info.
+                let ext_cmd = p.command;
+                let new_path = PathBuf::from(ext_cmd.program());
+                let new_args: Vec<CommandArg> = ext_cmd
+                    .args()
+                    .iter()
+                    .map(|a| CommandArg::String(a.to_string_lossy().to_string()))
+                    .collect();
 
-        // Update $_ after command execution.
-        shell.update_last_arg_variable(last_arg);
-
-        result
+                let cmd_context = ExecutionContext::new(&mut shell, command_name, params);
+                execute_external_command(
+                    cmd_context,
+                    &new_path,
+                    process_group_id,
+                    argv0.as_deref(),
+                    &new_args,
+                )
+            },
+            finally {
+                // Update $_ after command execution.
+                shell.update_last_arg_variable(last_arg);
+            }
+        )
     }
 }
 
