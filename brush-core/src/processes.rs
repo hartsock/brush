@@ -11,6 +11,9 @@ pub(crate) type WaitableChildProcess = std::pin::Pin<
     Box<dyn futures::Future<Output = Result<ExecutionResult, std::io::Error>> + Send>,
 >;
 
+/// Asks for a child process to be killed, without waiting for it to exit.
+type StartKill = Box<dyn FnMut() -> std::io::Result<()> + Send + Sync>;
+
 /// Tracks a child process being awaited.
 pub struct ChildProcess {
     /// A waitable future that will yield the results of a child process's execution.
@@ -21,6 +24,8 @@ pub struct ChildProcess {
     pid: Option<sys::process::ProcessId>,
     /// If available, the process group ID of the child.
     pgid: Option<sys::process::ProcessId>,
+    /// How to kill the child, if it's a native process of the shell's.
+    start_kill: Option<StartKill>,
 }
 
 impl ChildProcess {
@@ -37,6 +42,7 @@ impl ChildProcess {
             exec_future: std::sync::Mutex::new(Box::pin(future)),
             pid: None,
             pgid: None,
+            start_kill: None,
         }
     }
 
@@ -47,15 +53,18 @@ impl ChildProcess {
     ///
     /// * `pid` - The process ID, if known.
     /// * `pgid` - The process group ID, if the process has one.
+    /// * `start_kill` - Asks for the process to be killed, unless it was already waited for.
     #[allow(dead_code, reason = "unused on platforms that can't start processes")]
     #[must_use]
-    pub(crate) const fn native_child(
+    pub(crate) fn native_child(
         mut self,
         pid: Option<sys::process::ProcessId>,
         pgid: Option<sys::process::ProcessId>,
+        start_kill: impl FnMut() -> std::io::Result<()> + Send + Sync + 'static,
     ) -> Self {
         self.pid = pid;
         self.pgid = pgid;
+        self.start_kill = Some(Box::new(start_kill));
         self
     }
 
@@ -67,6 +76,30 @@ impl ChildProcess {
     /// Returns the process's group ID.
     pub const fn pgid(&self) -> Option<sys::process::ProcessId> {
         self.pgid
+    }
+
+    /// Asks for the process to be killed, without waiting for it to exit. Does nothing
+    /// to one that isn't a native process of the shell's: those can only be dropped.
+    pub(crate) fn start_kill(&mut self) -> std::io::Result<()> {
+        self.start_kill.as_mut().map_or(Ok(()), |kill| kill())
+    }
+
+    /// Kills the process, and reaps it. One that isn't a native process of the shell's
+    /// is left for the caller to drop, as nothing says it would ever end.
+    pub(crate) async fn kill(&mut self) {
+        if self.start_kill.is_none() {
+            return;
+        }
+        if let Err(error) = self.start_kill() {
+            tracing::warn!(%error, "failed to kill child; waiting for exit");
+        }
+        let exited = self
+            .exec_future
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Err(error) = exited.await {
+            tracing::warn!(%error, "failed to reap killed child");
+        }
     }
 
     /// Waits for the process to exit.

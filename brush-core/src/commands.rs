@@ -293,10 +293,12 @@ pub fn compose_external_command<S: AsRef<OsStr>, SE: extensions::ShellExtensions
     cmd
 }
 
-/// Converts an authorized command to the [`processes::LaunchRequest`] that starts it,
-/// without rebuilding or discarding its fields, and attaches the execution context's
-/// open files. As for [`compose_launch_request`], the process runs in the shell's
-/// process group; callers may change that.
+/// Converts an authorized command to the [`processes::LaunchRequest`] that starts it.
+///
+/// Doesn't rebuild or discard any of the command's fields. Attaches the execution
+/// context's open files, and the descriptors delegated to the command. As for
+/// [`compose_launch_request`], the process runs in the shell's process group; callers may
+/// change that.
 ///
 /// Callers are responsible for running final authorization before this operation.
 ///
@@ -323,13 +325,16 @@ pub fn compose_filtered_launch_request<SE: extensions::ShellExtensions>(
     }
     env.extend_from_slice(command.envs());
 
+    let mut open_files = OpenFiles::from(context.iter_fds());
+    command.delegate_fds_to(&mut open_files)?;
+
     Ok(processes::LaunchRequest {
         program: command.program().into(),
         argv0: command.argv0().to_owned(),
         args: command.args().to_vec(),
         env,
         working_dir,
-        open_files: context.iter_fds().into(),
+        open_files,
         process_group: processes::ProcessGroup::Inherit,
         kill_on_drop: context.shell.options().kill_external_commands_on_drop,
     })
@@ -810,7 +815,7 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
                     Ok(()) => {
                         let command = p.command;
                         let cmd_context = ExecutionContext::new(&mut shell, command_name, params);
-                        execute_external_command(cmd_context, &command, process_group_id)
+                        execute_external_command(cmd_context, &command, process_group_id).await
                     }
                     Err(error) => Err(error),
                 }
@@ -823,7 +828,53 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
     }
 }
 
-pub(crate) fn execute_external_command(
+/// Keeps a spawned child owned while its asynchronous registration is pending.
+/// Ordinary shell lifecycle settings apply only after the filter acknowledges it.
+struct PendingChildRegistration<'a> {
+    child: &'a mut processes::ChildProcess,
+    acknowledged: bool,
+}
+
+impl Drop for PendingChildRegistration<'_> {
+    fn drop(&mut self) {
+        if !self.acknowledged {
+            if let Err(error) = self.child.start_kill() {
+                tracing::warn!(%error, "failed to stop child with incomplete registration");
+            }
+        }
+    }
+}
+
+/// Has the filter register a child that was just started for `command`. A child
+/// whose registration fails is killed and reaped, and the error terminates the
+/// run; one whose registration is cancelled is killed.
+async fn register_child(
+    context: &ExecutionContext<'_, impl extensions::ShellExtensions>,
+    command: &ExternalCommand,
+    child: &mut processes::ChildProcess,
+) -> Result<(), error::Error> {
+    let mut registration = PendingChildRegistration {
+        child,
+        acknowledged: false,
+    };
+    let pid = registration
+        .child
+        .pid()
+        .and_then(|pid| u32::try_from(pid).ok());
+    let registered = context
+        .shell
+        .cmd_exec_filter()
+        .external_cmd_spawned(command, pid)
+        .await;
+    if let Err(error) = registered {
+        registration.child.kill().await;
+        return Err(error.into_terminating());
+    }
+    registration.acknowledged = true;
+    Ok(())
+}
+
+pub(crate) async fn execute_external_command(
     context: ExecutionContext<'_, impl extensions::ShellExtensions>,
     command: &ExternalCommand,
     process_group_id: Option<i32>,
@@ -866,7 +917,10 @@ pub(crate) fn execute_external_command(
     );
 
     match context.shell.process_launcher().spawn(request) {
-        Ok(child) => Ok(ExecutionSpawnResult::StartedProcess(child)),
+        Ok(mut child) => {
+            register_child(&context, command, &mut child).await?;
+            Ok(ExecutionSpawnResult::StartedProcess(child))
+        }
         Err(spawn_err) => {
             if context.shell.options().interactive {
                 sys::terminal::move_self_to_foreground()?;

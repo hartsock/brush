@@ -1,8 +1,11 @@
 //! Process management utilities
 
-use std::process::Stdio;
-
-use futures::FutureExt as _;
+use std::{
+    future::poll_fn,
+    pin::pin,
+    process::Stdio,
+    sync::{Arc, Mutex, PoisonError},
+};
 
 use crate::{
     ExecutionResult, ShellFd,
@@ -45,10 +48,28 @@ pub(crate) fn spawn(command: LaunchRequest) -> std::io::Result<ChildProcess> {
         ProcessGroup::New { .. } | ProcessGroup::NewSession => pid,
     };
 
-    let exited = child
-        .wait_with_output()
-        .map(|output| output.map(ExecutionResult::from));
-    Ok(ChildProcess::from_future(exited).native_child(pid, pgid))
+    // The child is shared by the future that waits for it and the means to kill it, so
+    // that it can be killed without having to know that its ID is still its own. Neither
+    // holds the lock for longer than a poll; `wait` may be started over at any time.
+    let waited = Arc::new(Mutex::new(child));
+    let killed = waited.clone();
+    let exited = async move {
+        let status = poll_fn(|cx| {
+            let mut child = waited.lock().unwrap_or_else(PoisonError::into_inner);
+            let status = pin!(child.wait()).poll(cx);
+            drop(child);
+            status
+        })
+        .await?;
+        Ok(ExecutionResult::from(status))
+    };
+    let start_kill = move || {
+        killed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .start_kill()
+    };
+    Ok(ChildProcess::from_future(exited).native_child(pid, pgid, start_kill))
 }
 
 /// Replaces the current process with a new one. Returns only if that fails, with

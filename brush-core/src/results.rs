@@ -117,13 +117,19 @@ impl From<ExecutionWaitResult> for ExecutionResult {
 
 impl From<std::process::Output> for ExecutionResult {
     fn from(output: std::process::Output) -> Self {
-        if let Some(code) = output.status.code() {
+        output.status.into()
+    }
+}
+
+impl From<std::process::ExitStatus> for ExecutionResult {
+    fn from(status: std::process::ExitStatus) -> Self {
+        if let Some(code) = status.code() {
             #[expect(clippy::cast_sign_loss)]
             return Self::new((code & 0xFF) as u8);
         }
 
         #[cfg(unix)] // ast-grep-ignore: platform-cfg-outside-sys
-        if let Some(signal) = output.status.signal() {
+        if let Some(signal) = status.signal() {
             #[expect(clippy::cast_sign_loss)]
             return Self::new((signal & 0xFF) as u8 + 128);
         }
