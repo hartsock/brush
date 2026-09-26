@@ -1,6 +1,6 @@
 //! Experimental builtins.
 
-// See the equivalent note in `brush-builtins`: `brush_core::builtins::Builtin::execute` is async
+// See the equivalent note in `brush-builtins`: `brush_core::builtins::Command::execute` is async
 // by contract (the trait declares a desugared `-> impl Future<...> + Send` so that the dispatch
 // path can box every builtin uniformly), so a builtin that does purely synchronous work still
 // implements `execute` as an `async fn` with no `.await`.
@@ -12,21 +12,29 @@
 #[cfg(feature = "builtin.save")]
 mod save;
 
-#[allow(unused_imports, reason = "not all builtins are used in all configs")]
 use brush_core::builtins;
 
 /// Returns the set of experimental built-in commands.
+///
+/// Saving a shell requires serializable installed policies; unsupported policy
+/// types cannot register a save operation that silently discards their state.
+#[cfg(feature = "builtin.save")]
 pub fn experimental_builtins<SE: brush_core::extensions::ShellExtensions>()
--> std::collections::HashMap<String, builtins::Registration<SE>> {
-    let mut m = std::collections::HashMap::<String, builtins::Registration<SE>>::new();
-
-    #[cfg(feature = "builtin.save")]
-    m.insert(
+-> std::collections::HashMap<String, builtins::Registration<SE>>
+where
+    brush_core::Shell<SE>: serde::Serialize,
+{
+    std::collections::HashMap::from([(
         "save".into(),
         builtins::Registration::of::<save::SaveCommand>(),
-    );
+    )])
+}
 
-    m
+/// Returns no registrations when no experimental builtins are enabled.
+#[cfg(not(feature = "builtin.save"))]
+pub fn experimental_builtins<SE: brush_core::extensions::ShellExtensions>()
+-> std::collections::HashMap<String, builtins::Registration<SE>> {
+    std::collections::HashMap::new()
 }
 
 /// Extension trait that simplifies adding experimental builtins to a shell builder.
@@ -36,10 +44,22 @@ pub trait ShellBuilderExt {
     fn experimental_builtins(self) -> Self;
 }
 
+#[cfg(feature = "builtin.save")]
+impl<SE: brush_core::extensions::ShellExtensions, S: brush_core::ShellBuilderState> ShellBuilderExt
+    for brush_core::ShellBuilder<SE, S>
+where
+    brush_core::Shell<SE>: serde::Serialize,
+{
+    fn experimental_builtins(self) -> Self {
+        self.builtins(crate::experimental_builtins())
+    }
+}
+
+#[cfg(not(feature = "builtin.save"))]
 impl<SE: brush_core::extensions::ShellExtensions, S: brush_core::ShellBuilderState> ShellBuilderExt
     for brush_core::ShellBuilder<SE, S>
 {
     fn experimental_builtins(self) -> Self {
-        self.builtins(crate::experimental_builtins())
+        self
     }
 }

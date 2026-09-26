@@ -1,6 +1,9 @@
 //! Definition of shell behavior traits and defaults.
 
-use crate::filter::{CmdExecFilter, NoOpCmdExecFilter, NoOpSourceFilter, SourceFilter};
+use crate::filter::{
+    CmdExecFilter, FileOpenFilter, NoOpCmdExecFilter, NoOpFileOpenFilter, NoOpSourceFilter,
+    SourceFilter,
+};
 use crate::{
     Shell, error, extensions,
     processes::{ChildProcess, LaunchRequest},
@@ -21,6 +24,8 @@ pub trait ShellExtensions: Clone + Default + Send + Sync + 'static {
     type CmdExecFilter: CmdExecFilter;
     /// Type of the source filter.
     type SourceFilter: SourceFilter;
+    /// Type of the file-open filter.
+    type FileOpenFilter: FileOpenFilter;
 }
 
 /// Shell extensions implementation constructed from component types.
@@ -31,26 +36,41 @@ pub struct ShellExtensionsImpl<
     TS: TaskSpawner = DefaultTaskSpawner,
     CF: CmdExecFilter = NoOpCmdExecFilter,
     SF: SourceFilter = NoOpSourceFilter,
+    FF: FileOpenFilter = NoOpFileOpenFilter,
 > {
     error_formatter: EF,
     process_launcher: PL,
     task_spawner: TS,
     cmd_exec_filter: CF,
     source_filter: SF,
+    file_open_filter: FF,
 }
 
-impl<EF: ErrorFormatter, PL: ProcessLauncher, TS: TaskSpawner, CF: CmdExecFilter, SF: SourceFilter>
-    ShellExtensions for ShellExtensionsImpl<EF, PL, TS, CF, SF>
+impl<
+    EF: ErrorFormatter,
+    PL: ProcessLauncher,
+    TS: TaskSpawner,
+    CF: CmdExecFilter,
+    SF: SourceFilter,
+    FF: FileOpenFilter,
+> ShellExtensions for ShellExtensionsImpl<EF, PL, TS, CF, SF, FF>
 {
     type ErrorFormatter = EF;
     type ProcessLauncher = PL;
     type TaskSpawner = TS;
     type CmdExecFilter = CF;
     type SourceFilter = SF;
+    type FileOpenFilter = FF;
 }
 
-impl<EF: ErrorFormatter, PL: ProcessLauncher, TS: TaskSpawner, CF: CmdExecFilter, SF: SourceFilter>
-    ShellExtensionsImpl<EF, PL, TS, CF, SF>
+impl<
+    EF: ErrorFormatter,
+    PL: ProcessLauncher,
+    TS: TaskSpawner,
+    CF: CmdExecFilter,
+    SF: SourceFilter,
+    FF: FileOpenFilter,
+> ShellExtensionsImpl<EF, PL, TS, CF, SF, FF>
 {
     /// Returns a reference to the error formatter.
     pub const fn error_formatter(&self) -> &EF {
@@ -75,6 +95,11 @@ impl<EF: ErrorFormatter, PL: ProcessLauncher, TS: TaskSpawner, CF: CmdExecFilter
     /// Returns a reference to the source filter.
     pub const fn source_filter(&self) -> &SF {
         &self.source_filter
+    }
+
+    /// Returns a reference to the file-open filter.
+    pub const fn file_open_filter(&self) -> &FF {
+        &self.file_open_filter
     }
 }
 

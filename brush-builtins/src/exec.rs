@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use brush_core::{
     ErrorKind, ExecutionExitCode, ExecutionResult, builtins, commands,
     extensions::ProcessLauncher as _,
-    filter::{CmdExecFilter as _, ExternalCmdParams, ExternalCommand, PreFilterResult},
+    filter::{CmdExecFilter as _, ExternalCmdParams, PreFilterResult},
     results::ExecutionWaitResult,
 };
 
@@ -81,19 +81,33 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for ExecCommand {
             return Ok(ExecutionExitCode::NotFound.into());
         };
 
-        let mut ext_cmd = ExternalCommand::new(&program);
-        for arg in &self.args[1..] {
-            ext_cmd.arg(arg);
-        }
-
-        let filter_params = ExternalCmdParams::new(context.shell, ext_cmd);
+        let ext_cmd = commands::compose_external_command(
+            context.shell,
+            &program,
+            argv0.as_str(),
+            &self.args[1..],
+            if self.empty_environment {
+                commands::ProgramEnvironment::Empty
+            } else {
+                commands::ProgramEnvironment::Exported
+            },
+        );
+        let filter_params =
+            ExternalCmdParams::with_original_command(context.shell, &self.args[0], ext_cmd);
         let ext_cmd = match context
             .shell
             .cmd_exec_filter()
             .pre_external_cmd(filter_params)
             .await
         {
-            PreFilterResult::Continue(params) => params.command,
+            PreFilterResult::Continue(params) => {
+                context
+                    .shell
+                    .cmd_exec_filter()
+                    .authorize_external_cmd(&params)
+                    .await?;
+                params.command
+            }
             // A filter short-circuited. A denial is the `Err` case and is the point of this
             // hook; an `Ok` spawn result is unusual here but is honored rather than dropped.
             PreFilterResult::Return(output) => {
@@ -116,24 +130,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for ExecCommand {
             }
         };
 
-        let program_to_launch = std::path::PathBuf::from(ext_cmd.program());
-        let filtered_args: Vec<String> = ext_cmd
-            .args()
-            .iter()
-            .map(|a| a.to_string_lossy().into_owned())
-            .collect();
-
-        let request = commands::compose_launch_request(
-            &context,
-            &program_to_launch,
-            argv0.as_str(),
-            filtered_args.as_slice(),
-            if self.empty_environment {
-                commands::ProgramEnvironment::Empty
-            } else {
-                commands::ProgramEnvironment::Exported
-            },
-        );
+        let request = commands::compose_filtered_launch_request(&context, &ext_cmd)?;
 
         let exec_error = context.shell.process_launcher().exec(request);
 

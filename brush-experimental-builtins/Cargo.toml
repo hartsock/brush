@@ -1,5 +1,6 @@
 [package]
 name = "brush-experimental-builtins"
+publish = false
 description = "*EXPERIMENTAL builtins for a POSIX/bash shell (used by brush-shell)"
 version = "0.2.0"
 categories.workspace = true
@@ -15,13 +16,18 @@ bench = false
 
 [features]
 default = ['builtin.save']
-'builtin.save' = ["brush-core/serde", "dep:serde_json"]
+'builtin.save' = ["brush-core/serde", "dep:serde", "dep:serde_json"]
 
 [lints]
 workspace = true
 
 [dependencies]
-brush-core = { version = "^0.6.0", path = "../brush-core" }
-brush-winnow-args-adapter = { version = "^0.1.0", path = "../brush-winnow-args-adapter" }
+brush-core = { package = "brush-ocap-core", version = "=0.6.0-rc.1", path = "../brush-core" }
+brush-winnow-args-adapter = { package = "brush-ocap-winnow-args-adapter", version = "=0.1.0-rc.1", path = "../brush-winnow-args-adapter" }
 winnow-args = { version = "0.6.0", default-features = false, features = ["derive", "help-text"] }
 serde_json = { version = "1.0.149", optional = true }
+serde = { version = "1.0.228", optional = true }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { version = "1.52.3", features = ["macros", "rt-multi-thread"] }

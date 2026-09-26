@@ -2,6 +2,7 @@
 
 use std::{
     borrow::Cow,
+    ffi::{OsStr, OsString},
     fmt::{Display, Write as _},
     path::{Path, PathBuf},
 };
@@ -249,20 +250,111 @@ pub fn compose_launch_request<S: AsRef<str>, SE: extensions::ShellExtensions>(
 ) -> processes::LaunchRequest {
     processes::LaunchRequest {
         program: program.to_owned(),
-        argv0: argv0.to_owned(),
-        args: args.iter().map(|arg| arg.as_ref().to_owned()).collect(),
-        env: match env {
-            ProgramEnvironment::Empty => vec![],
-            ProgramEnvironment::Exported => compose_env(context.shell, None),
-            ProgramEnvironment::Command => {
-                compose_env(context.shell, Some(&program.to_string_lossy()))
-            }
-        },
+        argv0: argv0.into(),
+        args: args.iter().map(|arg| arg.as_ref().into()).collect(),
+        env: compose_env(context.shell, env, program),
         working_dir: context.shell.working_dir().to_owned(),
         open_files: context.iter_fds().into(),
         process_group: processes::ProcessGroup::Inherit,
         kill_on_drop: context.shell.options().kill_external_commands_on_drop,
     }
+}
+
+/// Builds the complete external command before filters run.
+///
+/// The environment is explicit, copied from exported shell variables and functions;
+/// it never implicitly inherits the embedding process's environment. No descriptors
+/// are opened or processes started by this function.
+///
+/// # Arguments
+///
+/// * `shell` - The shell the command is being composed in.
+/// * `program` - The resolved path of the program to execute.
+/// * `argv0` - The value to use for `argv[0]` (may be different from the command).
+/// * `args` - The arguments to pass to the command.
+/// * `env` - The environment to start the program with.
+pub fn compose_external_command<S: AsRef<OsStr>, SE: extensions::ShellExtensions>(
+    shell: &Shell<SE>,
+    program: impl AsRef<OsStr>,
+    argv0: impl AsRef<OsStr>,
+    args: &[S],
+    env: ProgramEnvironment,
+) -> ExternalCommand {
+    let mut cmd = ExternalCommand::new(program);
+    cmd.set_argv0(argv0);
+    cmd.args_extend(args);
+    cmd.set_current_dir(shell.working_dir());
+    cmd.clear_env();
+
+    let program = PathBuf::from(cmd.program());
+    for (name, value) in compose_env(shell, env, &program) {
+        cmd.env(name, value);
+    }
+    cmd
+}
+
+/// Converts an authorized command to the [`processes::LaunchRequest`] that starts it,
+/// without rebuilding or discarding its fields, and attaches the execution context's
+/// open files. As for [`compose_launch_request`], the process runs in the shell's
+/// process group; callers may change that.
+///
+/// Callers are responsible for running final authorization before this operation.
+///
+/// # Arguments
+///
+/// * `context` - The execution context in which the command runs.
+/// * `command` - The authorized command.
+pub fn compose_filtered_launch_request<SE: extensions::ShellExtensions>(
+    context: &ExecutionContext<'_, SE>,
+    command: &ExternalCommand,
+) -> Result<processes::LaunchRequest, error::Error> {
+    let working_dir = match command.current_dir() {
+        Some(dir) => dir.to_owned(),
+        None => std::env::current_dir()?,
+    };
+
+    let mut env = vec![];
+    if !command.env_clear() {
+        // A launch request's environment is complete, so what the command would have
+        // inherited has to be spelled out.
+        env.extend(
+            std::env::vars_os().filter(|(name, _)| !command.envs().iter().any(|(n, _)| n == name)),
+        );
+    }
+    env.extend_from_slice(command.envs());
+
+    Ok(processes::LaunchRequest {
+        program: command.program().into(),
+        argv0: command.argv0().to_owned(),
+        args: command.args().to_vec(),
+        env,
+        working_dir,
+        open_files: context.iter_fds().into(),
+        process_group: processes::ProcessGroup::Inherit,
+        kill_on_drop: context.shell.options().kill_external_commands_on_drop,
+    })
+}
+
+/// Converts an authorized command to a `std::process::Command`, for a host that starts
+/// the process itself. It has everything [`compose_filtered_launch_request`] gives it.
+///
+/// Callers are responsible for running final authorization before this operation.
+///
+/// # Arguments
+///
+/// * `context` - The execution context in which the command runs.
+/// * `command` - The authorized command.
+#[cfg(any(unix, windows))]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "an authorized command is used up by launching it"
+)]
+pub fn compose_filtered_std_command<SE: extensions::ShellExtensions>(
+    context: &ExecutionContext<'_, SE>,
+    command: ExternalCommand,
+) -> Result<std::process::Command, error::Error> {
+    let request = compose_filtered_launch_request(context, &command)?;
+    Ok(sys::process::compose_std_command(request)?)
 }
 
 /// Composes the environment for an external command: the shell's exported
@@ -271,11 +363,18 @@ pub fn compose_launch_request<S: AsRef<str>, SE: extensions::ShellExtensions>(
 /// # Arguments
 ///
 /// * `shell` - The shell whose exported state should be used.
-/// * `program` - The program's path, to set `_` to, if it's to be set.
+/// * `kind` - Which of that state the program is to get.
+/// * `program` - The program's path.
 fn compose_env(
     shell: &Shell<impl extensions::ShellExtensions>,
-    program: Option<&str>,
-) -> Vec<(String, String)> {
+    kind: ProgramEnvironment,
+    program: &Path,
+) -> Vec<(OsString, OsString)> {
+    let sets_program = match kind {
+        ProgramEnvironment::Empty => return vec![],
+        ProgramEnvironment::Exported => false,
+        ProgramEnvironment::Command => true,
+    };
     let mut env = vec![];
 
     // Add in exported variables, but `_`, if it's to be set below.
@@ -283,15 +382,15 @@ fn compose_env(
         // NOTE: To match bash behavior, we only include exported variables
         // that are set and are not arrays. Arrays retain their export attribute
         // in the shell but are not serialized into a child process's environment.
-        if (program.is_none() || k != "_")
+        if (!sets_program || k != "_")
             && let variables::ShellValue::String(value) = v.resolve_value(shell)
         {
-            env.push((k.clone(), value));
+            env.push((k.into(), value.into()));
         }
     }
 
-    if let Some(program) = program {
-        env.push(("_".to_owned(), program.to_owned()));
+    if sets_program {
+        env.push(("_".into(), program.into()));
     }
 
     // Add in exported functions.
@@ -299,7 +398,7 @@ fn compose_env(
         if registration.is_exported() {
             let var_name = std::format!("BASH_FUNC_{func_name}%%");
             let value = std::format!("() {}", registration.definition().body);
-            env.push((var_name, value));
+            env.push((var_name.into(), value.into()));
         }
     }
 
@@ -427,14 +526,16 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
             &self.args,
         );
 
-        crate::with_filter!(
-            self.shell,
-            cmd_exec_filter,
-            pre_simple_cmd,
-            post_simple_cmd,
-            filter_params,
-            self.execute_impl().await
-        )
+        let filter = self.shell.cmd_exec_filter().clone();
+        match filter.pre_simple_cmd(filter_params).await {
+            crate::filter::PreFilterResult::Continue(_) => {
+                let result = self.execute_impl().await;
+                let crate::filter::PostFilterResult::Return(result) =
+                    filter.post_simple_cmd(result).await;
+                result
+            }
+            crate::filter::PreFilterResult::Return(result) => result,
+        }
     }
 
     /// Internal implementation of command execution (called after pre-filter).
@@ -547,7 +648,7 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
             // Update $_ after command execution.
             shell.update_last_arg_variable(last_arg);
 
-            Ok(result)
+            result
         });
 
         async move { ExecutionSpawnResult::StartedTask(task.await) }
@@ -644,7 +745,7 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
                     );
                 }
             };
-            Ok(shell.end_subshell(result, || stderr))
+            shell.end_subshell(result, || stderr)
         });
 
         async move { ExecutionSpawnResult::StartedTask(task.await) }
@@ -672,13 +773,20 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
     }
 
     async fn execute_via_external(self, path: &Path) -> Result<ExecutionSpawnResult, error::Error> {
-        // Build an ExternalCommand for the filter to inspect/modify.
-        let mut ext_cmd = ExternalCommand::new(path);
-        for arg in &self.args[1..] {
-            if let CommandArg::String(s) = arg {
-                ext_cmd.arg(s);
-            }
-        }
+        let cmd_args = self.args[1..]
+            .iter()
+            .filter_map(|arg| match arg {
+                CommandArg::String(value) => Some(value),
+                CommandArg::Assignment(_) => None,
+            })
+            .collect::<Vec<_>>();
+        let ext_cmd = compose_external_command(
+            &self.shell,
+            path,
+            self.argv0.as_deref().unwrap_or(&self.command_name),
+            &cmd_args,
+            ProgramEnvironment::Command,
+        );
 
         // Extract fields from self before creating params (which borrows shell).
         let last_arg = Self::take_last_arg(&self.args);
@@ -686,10 +794,10 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
         let command_name = self.command_name;
         let params = self.params;
         let process_group_id = self.process_group_id;
-        let argv0 = self.argv0;
 
         // Create filter params.
-        let filter_params = ExternalCmdParams::new(&shell, ext_cmd);
+        let filter_params =
+            ExternalCmdParams::with_original_command(&shell, &command_name, ext_cmd);
 
         crate::with_filter!(
             shell,
@@ -698,23 +806,14 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
             post_external_cmd,
             filter_params,
             p => {
-                // Extract the (possibly modified) command info.
-                let ext_cmd = p.command;
-                let new_path = PathBuf::from(ext_cmd.program());
-                let new_args: Vec<CommandArg> = ext_cmd
-                    .args()
-                    .iter()
-                    .map(|a| CommandArg::String(a.to_string_lossy().to_string()))
-                    .collect();
-
-                let cmd_context = ExecutionContext::new(&mut shell, command_name, params);
-                execute_external_command(
-                    cmd_context,
-                    &new_path,
-                    process_group_id,
-                    argv0.as_deref(),
-                    &new_args,
-                )
+                match shell.cmd_exec_filter().authorize_external_cmd(&p).await {
+                    Ok(()) => {
+                        let command = p.command;
+                        let cmd_context = ExecutionContext::new(&mut shell, command_name, params);
+                        execute_external_command(cmd_context, &command, process_group_id)
+                    }
+                    Err(error) => Err(error),
+                }
             },
             finally {
                 // Update $_ after command execution.
@@ -726,23 +825,9 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
 
 pub(crate) fn execute_external_command(
     context: ExecutionContext<'_, impl extensions::ShellExtensions>,
-    executable_path: &Path,
+    command: &ExternalCommand,
     process_group_id: Option<i32>,
-    argv0_override: Option<&str>,
-    args: &[CommandArg],
 ) -> Result<ExecutionSpawnResult, error::Error> {
-    // Filter out the args; we only want strings.
-    let cmd_args = args
-        .iter()
-        .filter_map(|e| {
-            if let CommandArg::String(s) = e {
-                Some(s)
-            } else {
-                None
-            }
-        })
-        .collect::<Vec<_>>();
-
     // Before we lose ownership of the open files, figure out if stdin will be a terminal.
     let child_stdin_is_terminal = context
         .try_fd(openfiles::OpenFiles::STDIN_FD)
@@ -754,17 +839,7 @@ pub(crate) fn execute_external_command(
         ProcessGroupPolicy::NewProcessGroup
     );
 
-    // argv[0] defaults to context.command_name (the user-facing name of the
-    // command) unless the caller specified an explicit override.
-    let argv0 = argv0_override.unwrap_or(context.command_name.as_str());
-
-    let mut request = compose_launch_request(
-        &context,
-        executable_path,
-        argv0,
-        cmd_args.as_slice(),
-        ProgramEnvironment::Command,
-    );
+    let mut request = compose_filtered_launch_request(&context, command)?;
 
     // Set up process group state.
     request.process_group = if new_pg {
@@ -786,8 +861,8 @@ pub(crate) fn execute_external_command(
     tracing::debug!(
         target: trace_categories::COMMANDS,
         "Spawning: cmd='{} {}'",
-        executable_path.display(),
-        request.args.join(" ")
+        request.program.display(),
+        request.args.join(OsStr::new(" ")).display()
     );
 
     match context.shell.process_launcher().spawn(request) {
@@ -828,6 +903,7 @@ async fn execute_builtin_command<SE: extensions::ShellExtensions>(
 
     match builtin.execute(context, args).await {
         Ok(result) => Ok(result),
+        Err(e) if e.is_terminating() => Err(e),
         Err(e) => {
             // Broken pipe errors should silently return the appropriate exit code
             if let Some(io_err) = e.as_io_error() {

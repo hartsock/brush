@@ -94,13 +94,18 @@ impl<SE: extensions::ShellExtensions> crate::Shell<SE> {
     /// standard error `stderr` returns, if it's open, and its exit code is the
     /// status. Whatever else the result would do to a shell (exit it, return
     /// from a function, break a loop) ends the subshell alone.
+    ///
+    /// The one exception is a terminating error (see
+    /// [`error::Error::into_terminating`]), which is returned as it is: a policy
+    /// that stops the run must stop the shell around the subshell too.
     pub(crate) fn end_subshell<W: std::io::Write>(
         &self,
         result: Result<crate::ExecutionResult, error::Error>,
         stderr: impl FnOnce() -> Option<W>,
-    ) -> crate::ExecutionResult {
+    ) -> Result<crate::ExecutionResult, error::Error> {
         let exit_code = match result {
             Ok(result) => result.exit_code,
+            Err(error) if error.is_terminating() => return Err(error),
             Err(error) => {
                 if let Some(mut stderr) = stderr() {
                     let _ = self.display_error(&mut stderr, &error);
@@ -108,6 +113,6 @@ impl<SE: extensions::ShellExtensions> crate::Shell<SE> {
                 crate::ExecutionExitCode::from(&error)
             }
         };
-        crate::ExecutionResult::from(exit_code)
+        Ok(crate::ExecutionResult::from(exit_code))
     }
 }

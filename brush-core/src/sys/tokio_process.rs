@@ -65,7 +65,9 @@ pub(crate) fn exec(command: LaunchRequest) -> std::io::Error {
 }
 
 /// Composes the `std::process::Command` that starts a process.
-fn compose_std_command(command: LaunchRequest) -> std::io::Result<std::process::Command> {
+pub(crate) fn compose_std_command(
+    command: LaunchRequest,
+) -> std::io::Result<std::process::Command> {
     let mut cmd = std::process::Command::new(command.program);
 
     // Override argv[0].

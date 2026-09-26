@@ -10,7 +10,12 @@ pub(crate) struct SaveCommand {}
 
 brush_winnow_args_adapter::impl_parse_args!(SaveCommand);
 
-impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for SaveCommand {
+// Only a shell whose installed policies can be serialized can be saved; there's no
+// falling back to a snapshot without them.
+impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for SaveCommand
+where
+    brush_core::Shell<SE>: serde::Serialize,
+{
     type Error = brush_core::Error;
 
     async fn execute(

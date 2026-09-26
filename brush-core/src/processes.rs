@@ -1,6 +1,6 @@
 //! Process management
 
-use std::{path::PathBuf, sync::PoisonError};
+use std::{ffi::OsString, path::PathBuf, sync::PoisonError};
 
 use futures::FutureExt;
 
@@ -142,17 +142,21 @@ pub enum ProcessWaitResult {
 /// A process for the shell to launch: a program the shell has already resolved
 /// (builtins, functions, and the like never get this far), with everything it
 /// should start with.
+///
+/// Its strings are the platform's native ones, because a filter may have rewritten the
+/// command to hold some that aren't Unicode, and what's launched has to be exactly what
+/// was authorized.
 #[non_exhaustive]
 pub struct LaunchRequest {
     /// Path to the executable, as resolved by the shell; relative to
     /// [`Self::working_dir`], if it's relative.
     pub program: PathBuf,
     /// The value the process should observe as `argv[0]`.
-    pub argv0: String,
+    pub argv0: OsString,
     /// Arguments to the process, not including `argv[0]`.
-    pub args: Vec<String>,
+    pub args: Vec<OsString>,
     /// The complete environment for the process.
-    pub env: Vec<(String, String)>,
+    pub env: Vec<(OsString, OsString)>,
     /// The working directory the process should start in.
     pub working_dir: PathBuf,
     /// The process's file descriptors. A standard stream (0, 1, or 2) that isn't

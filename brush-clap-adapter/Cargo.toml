@@ -1,5 +1,6 @@
 [package]
 name = "brush-clap-adapter"
+publish = false
 description = "clap adapter for brush builtins"
 version = "0.1.0"
 categories.workspace = true
@@ -17,7 +18,7 @@ bench = false
 workspace = true
 
 [dependencies]
-brush-core = { version = "^0.6.0", path = "../brush-core" }
+brush-core = { package = "brush-ocap-core", version = "=0.6.0-rc.1", path = "../brush-core" }
 clap = { version = "4.6.0", features = ["derive", "wrap_help"] }
 
 [dev-dependencies]
