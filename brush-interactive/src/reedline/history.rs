@@ -26,7 +26,7 @@ impl<SE: brush_core::ShellExtensions> reedline::History for ReedlineHistory<SE> 
         // in a non-reedline-specific way.
         //
 
-        // let brush_item = reedline_history_item_to_brush(&item);
+        // let brush_item = reedline_history_item_to_brush(&item)?;
         // let mut shell = self.lock_shell();
         // let history = get_shell_history_mut(&mut shell)?;
         //
@@ -157,20 +157,33 @@ impl<SE: brush_core::ShellExtensions> reedline::History for ReedlineHistory<SE> 
 fn brush_history_item_to_reedline(item: &brush_core::history::Item) -> reedline::HistoryItem {
     let mut rl_item = reedline::HistoryItem::from_command_line(item.command_line.as_str());
     rl_item.id = Some(reedline::HistoryItemId(item.id));
-    rl_item.start_timestamp = item.timestamp;
+    rl_item.start_timestamp = item
+        .timestamp
+        .map(|ts| reedline::HistoryTimestamp::from_millis(ts.as_millisecond()));
 
     rl_item
 }
 
 #[expect(unused)]
-fn reedline_history_item_to_brush(item: &reedline::HistoryItem) -> brush_core::history::Item {
+fn reedline_history_item_to_brush(
+    item: &reedline::HistoryItem,
+) -> reedline::Result<brush_core::history::Item> {
     // TODO(history): implement more fields when they are added to Item
-    brush_core::history::Item {
+    Ok(brush_core::history::Item {
         id: item.id.map_or(0, |id| id.0),
         command_line: item.command_line.clone(),
-        timestamp: item.start_timestamp,
+        timestamp: brush_time(item.start_timestamp)?,
         dirty: true,
-    }
+    })
+}
+
+fn brush_time(
+    timestamp: Option<reedline::HistoryTimestamp>,
+) -> reedline::Result<Option<brush_core::history::ItemTimestamp>> {
+    timestamp
+        .map(|ts| brush_core::history::ItemTimestamp::from_millisecond(ts.to_millis()))
+        .transpose()
+        .map_err(|err| std::io::Error::other(err).into())
 }
 
 fn brush_error_to_reedline(error: brush_core::Error) -> reedline::ReedlineError {
@@ -196,16 +209,20 @@ fn reedline_history_query_into_brush(
         } else {
             query.end_id.map(|id| id.0)
         },
-        not_at_or_before_time: if matches!(query.direction, reedline::SearchDirection::Backward) {
-            query.end_time
-        } else {
-            query.start_time
-        },
-        not_at_or_after_time: if matches!(query.direction, reedline::SearchDirection::Backward) {
-            query.start_time
-        } else {
-            query.end_time
-        },
+        not_at_or_before_time: brush_time(
+            if matches!(query.direction, reedline::SearchDirection::Backward) {
+                query.end_time
+            } else {
+                query.start_time
+            },
+        )?,
+        not_at_or_after_time: brush_time(
+            if matches!(query.direction, reedline::SearchDirection::Backward) {
+                query.start_time
+            } else {
+                query.end_time
+            },
+        )?,
         ..Default::default()
     };
 
@@ -261,3 +278,46 @@ fn get_shell_history_mut<'a, SE: brush_core::ShellExtensions>(
         })
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Reedline stores signed milliseconds. Backwards search reverses the
+    /// time bounds and must keep pre-epoch entries on the correct side.
+    #[test]
+    fn history_translates_milliseconds_and_backwards_bounds() {
+        let mut query =
+            reedline::SearchQuery::everything(reedline::SearchDirection::Backward, None);
+        query.start_time = Some(reedline::HistoryTimestamp::from_millis(999));
+        query.end_time = Some(reedline::HistoryTimestamp::from_millis(-1001));
+        let query = reedline_history_query_into_brush(query).unwrap();
+        assert_eq!(
+            query
+                .not_at_or_before_time
+                .map(brush_core::history::ItemTimestamp::as_millisecond),
+            Some(-1001)
+        );
+        assert_eq!(
+            query
+                .not_at_or_after_time
+                .map(brush_core::history::ItemTimestamp::as_millisecond),
+            Some(999)
+        );
+
+        let item = brush_core::history::Item {
+            timestamp: query.not_at_or_before_time,
+            ..Default::default()
+        };
+        let mapped = brush_history_item_to_reedline(&item);
+        assert_eq!(
+            mapped
+                .start_timestamp
+                .map(reedline::HistoryTimestamp::to_millis),
+            Some(-1001)
+        );
+        assert!(brush_time(Some(reedline::HistoryTimestamp::from_millis(i64::MAX))).is_err());
+    }
+}
+
+// Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 19:51 EST | Date: 2026-12-25
