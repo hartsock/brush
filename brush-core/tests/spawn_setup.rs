@@ -67,6 +67,8 @@ async fn fixture(
 }
 
 /// Every filter must narrow the same child without affecting later commands.
+/// Use the external true command shared by the Unix fixtures. On macOS
+/// /bin/true does not exist, so that path failed after the first child.
 #[tokio::test]
 async fn setup_is_scoped_and_composes_in_authorization_order() -> anyhow::Result<()> {
     let calls = Observations::default();
@@ -75,7 +77,7 @@ async fn setup_is_scoped_and_composes_in_authorization_order() -> anyhow::Result
     let params = shell.default_exec_params();
     let result = shell
         .run_string(
-            "/bin/sh -c 'echo reached > mark' && /bin/true",
+            "/bin/sh -c 'echo reached > mark' && /usr/bin/true",
             &brush_core::SourceInfo::default(),
             &params,
         )
@@ -116,4 +118,4 @@ async fn setup_failure_is_terminal_and_has_no_process_effect() -> anyhow::Result
     Ok(())
 }
 
-// Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 22:38 EST | Date: 2026-12-25
+// Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 18:11 EST | Date: 2026-12-26
