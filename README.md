@@ -7,10 +7,16 @@ distinct package identities:
 | Package | Candidate version | Rust import |
 | --- | --- | --- |
 | `brush-ocap-parser` | `0.5.0-rc.1` | `brush_parser` |
-| `brush-ocap-core` | `0.6.0-rc.1` | `brush_core` |
+| `brush-ocap-core` | `0.6.0-rc.2` | `brush_core` |
 | `brush-ocap-winnow-args-adapter` | `0.1.0-rc.1` | `brush_winnow_args_adapter` |
-| `brush-ocap-builtins` | `0.3.0-rc.1` | `brush_builtins` |
-| `brush-ocap-coreutils-builtins` | `0.2.0-rc.1` | `brush_coreutils_builtins` |
+| `brush-ocap-builtins` | `0.3.0-rc.2` | `brush_builtins` |
+| `brush-ocap-coreutils-builtins` | `0.2.0-rc.2` | `brush_coreutils_builtins` |
+
+For the second candidate, `history::ItemTimestamp` is a type of its own.
+Update code that constructs timestamps directly or passes them to Chrono: it
+converts to and from `SystemTime`.
+The coreutils package requires Rust 1.89. Core and builtins still support
+Rust 1.88.
 
 Embedders migrating from the earlier fork's interceptor use static
 `CmdExecFilter`, `SourceFilter`, and `FileOpenFilter` policies through
@@ -19,10 +25,16 @@ terminating refusals stop execution, and serialized shells preserve installed
 policies or reject unsupported serialization. File policy covers shell opens;
 external-process confinement remains the embedder's responsibility.
 
+A command filter can return a one-time setup function from
+`CmdExecFilter::spawn_setup`. Brush runs it on a fresh thread just before
+launching the approved command. Use it to narrow the child's permissions
+without changing the shell or the next command. If setup fails, the program
+does not start. Filters that omit the hook keep the usual launch path.
+
 Use dependency aliases with exact candidate requirements, for example:
 
 ```toml
-brush-core = { package = "brush-ocap-core", version = "=0.6.0-rc.1" }
+brush-core = { package = "brush-ocap-core", version = "=0.6.0-rc.2" }
 ```
 
 See [filter architecture](docs/reference/filter-architecture.md) and the
@@ -198,3 +210,5 @@ brush stands on the shoulders of excellent open source projects, including (but 
 ---
 
 Released as open source under the [MIT license](LICENSE). Built in the open by the [brush community](https://github.com/reubeno/brush/graphs/contributors).
+
+Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 22:38 EST | Date: 2026-12-25
