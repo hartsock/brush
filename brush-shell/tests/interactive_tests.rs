@@ -1,6 +1,6 @@
 //! Interactive integration tests for brush shell
 
-// Only compile this for platforms supported by expectrl's pty backend.
+// Only compile this for platforms supported by the test harness's pty backend.
 #![cfg(any(
     target_os = "linux",
     target_os = "android",
@@ -13,24 +13,14 @@
 use anyhow::Context;
 use std::os::unix::process::CommandExt as _;
 
-use expectrl::{
-    Expect, Session,
-    process::unix::{PtyStream, UnixProcess},
-    repl::ReplSession,
-    stream::log::LogStream,
-};
+use brush_test_harness::pty::Session as ShellSession;
 
 #[test_with::executable(ping)]
 #[test]
 fn run_suspend_and_fg() -> anyhow::Result<()> {
     let mut session = start_shell_session()?;
 
-    // Ping localhost in a loop; wait for at least one response.
-    session.expect_prompt()?;
-    session.send_line("ping -c 1000000 127.0.0.1")?;
-    session
-        .expect("bytes from")
-        .context("Initial ping invocation output")?;
+    start_foreground_ping(&mut session)?;
 
     // Suspend and resume a handful of times to make sure it pauses and
     // resumes reliably.
@@ -44,8 +34,10 @@ fn run_suspend_and_fg() -> anyhow::Result<()> {
         assert!(jobs_output.contains("ping"));
 
         // Bring the job to the foreground.
-        session.send_line("fg")?;
+        session.send_command("fg")?;
         session.expect("ping").context("Foregrounded ping")?;
+        // The shell prints the job name before the resumed process runs.
+        session.expect("bytes from").context("Reply after fg")?;
     }
 
     // Ctrl+C to cancel the ping.
@@ -64,10 +56,7 @@ fn run_suspend_and_fg() -> anyhow::Result<()> {
 fn run_in_bg_then_fg() -> anyhow::Result<()> {
     let mut session = start_shell_session()?;
 
-    // Ping localhost in a loop; wait for at least one response.
-    session.expect_prompt()?;
-    session.send_line("ping -c 1000000 127.0.0.1")?;
-    session.expect("bytes from")?;
+    start_foreground_ping(&mut session)?;
 
     // Suspend and send to background.
     session.suspend()?;
@@ -78,16 +67,16 @@ fn run_in_bg_then_fg() -> anyhow::Result<()> {
     assert!(jobs_output.contains("ping"));
 
     // Send the job to the background.
-    session.send_line("bg")?;
+    session.send_command("bg")?;
     session.expect_prompt()?;
 
     // Make sure ping is still running asynchronously.
     session.expect("bytes from")?;
 
     // Kill the job; make sure it's done.
-    session.send_line("kill %1")?;
+    session.send_command("kill %1")?;
     session.expect_prompt()?;
-    session.send_line("wait")?;
+    session.send_command("wait")?;
     session.expect_prompt()?;
 
     // Make sure the jobs are gone.
@@ -107,7 +96,7 @@ fn run_pipeline_interactively() -> anyhow::Result<()> {
 
     // Run a pipeline interactively.
     session.expect_prompt()?;
-    session.send_line("echo hello | TERM=linux less")?;
+    session.send_command("echo hello | TERM=linux less")?;
     session
         .expect("hello")
         .context("Echoed text didn't show up")?;
@@ -223,7 +212,7 @@ fn osc_command_markers_stay_paired_when_preexec_exits() -> anyhow::Result<()> {
 
     // A command that does run gets the full pair. (`preexec` isn't defined yet when this line
     // is dispatched, so the hook doesn't fire for it.)
-    session.send_line("preexec() { case $1 in stop) exit 5;; esac; }")?;
+    session.send_command("preexec() { case $1 in stop) exit 5;; esac; }")?;
     session
         .expect(COMMAND_STARTED)
         .context("no command-started marker for a command that ran")?;
@@ -233,13 +222,9 @@ fn osc_command_markers_stay_paired_when_preexec_exits() -> anyhow::Result<()> {
     session.expect_prompt()?;
 
     // The hook exits before this line runs, so it gets neither marker.
-    session.send_line("stop")?;
-    // `Eof` matches the whole remaining buffer, so the bytes seen since the last prompt are
-    // the match itself; `before()` would be empty.
-    let captures = session
-        .expect(expectrl::Eof)
-        .context("shell did not exit")?;
-    let tail = String::from_utf8_lossy(captures.as_bytes()).into_owned();
+    session.send_command("stop")?;
+    let (tail, status) = session.finish().context("shell did not exit")?;
+    assert_eq!(status.code(), Some(5));
 
     assert!(
         !tail.contains(COMMAND_STARTED) && !tail.contains(COMMAND_FINISHED),
@@ -253,33 +238,57 @@ fn osc_command_markers_stay_paired_when_preexec_exits() -> anyhow::Result<()> {
 // Helpers
 //
 
-type ShellSession = ReplSession<Session<UnixProcess, LogStream<PtyStream, std::io::Stdout>>>;
-// N.B. Comment out the above line and uncomment out the following line to disable logging of the
-// session. type ShellSession = ReplSession<Session<UnixProcess, PtyStream>>;
+/// The first response can arrive during process startup. Wait for the
+/// sustained foreground job before suspending it, even on fast loopback.
+fn start_foreground_ping(session: &mut ShellSession) -> anyhow::Result<()> {
+    session.expect_prompt()?;
+    session.send_command("ping -c 16 127.0.0.1")?;
+    session.expect("bytes from").context("First ping reply")?;
+    session.expect("bytes from").context("Second ping reply")?;
+    Ok(())
+}
+
+const DEFAULT_PROMPT: &str = "brush> ";
 
 trait SessionExt {
+    fn expect_prompt(&mut self) -> anyhow::Result<String>;
+    fn send_command(&mut self, command: &str) -> anyhow::Result<()>;
     fn suspend(&mut self) -> anyhow::Result<()>;
     fn interrupt(&mut self) -> anyhow::Result<()>;
-    fn exec_output<S: AsRef<str>>(&mut self, cmd: S) -> anyhow::Result<String>;
+    fn exec_output(&mut self, cmd: &str) -> anyhow::Result<String>;
+    fn exit(&mut self) -> anyhow::Result<()>;
 }
 
 impl SessionExt for ShellSession {
-    fn suspend(&mut self) -> anyhow::Result<()> {
-        // Send Ctrl+Z to suspend.
-        self.send(expectrl::ControlCode::Substitute)?;
+    fn expect_prompt(&mut self) -> anyhow::Result<String> {
+        self.expect(DEFAULT_PROMPT)
+    }
+
+    fn send_command(&mut self, command: &str) -> anyhow::Result<()> {
+        self.send_line(command)?;
+        // Exclude the basic editor's echoed command from output assertions.
+        self.expect(command)?;
         Ok(())
+    }
+
+    fn suspend(&mut self) -> anyhow::Result<()> {
+        self.send("\x1a")
     }
 
     fn interrupt(&mut self) -> anyhow::Result<()> {
-        // Send Ctrl+C to interrupt.
-        self.send(expectrl::ControlCode::EndOfText)?;
-        Ok(())
+        self.send("\x03")
     }
 
-    fn exec_output<S: AsRef<str>>(&mut self, cmd: S) -> anyhow::Result<String> {
-        let output = self.execute(cmd)?;
-        let output_str = String::from_utf8(output)?;
-        Ok(output_str)
+    fn exec_output(&mut self, cmd: &str) -> anyhow::Result<String> {
+        self.send_command(cmd)?;
+        self.expect_prompt()
+    }
+
+    fn exit(&mut self) -> anyhow::Result<()> {
+        self.send_line("exit 0")?;
+        let (_, status) = self.finish()?;
+        anyhow::ensure!(status.success(), "shell failed to exit cleanly: {status}");
+        Ok(())
     }
 }
 
@@ -302,7 +311,6 @@ fn start_shell_session() -> anyhow::Result<ShellSession> {
 fn start_shell_session_with(
     configure: impl FnOnce(&mut std::process::Command),
 ) -> anyhow::Result<ShellSession> {
-    const DEFAULT_PROMPT: &str = "brush> ";
     let shell_path = assert_cmd::cargo::cargo_bin!("brush");
 
     let mut cmd = std::process::Command::new(shell_path);
@@ -317,14 +325,7 @@ fn start_shell_session_with(
     cmd.env("TERM", "linux");
     configure(&mut cmd);
 
-    let session = expectrl::session::Session::spawn(cmd)?;
-
-    // N.B. Comment out this line to disable logging of the session (along with a similar line
-    // above).
-    let session = expectrl::session::log(session, std::io::stdout())?;
-
-    let mut session = expectrl::repl::ReplSession::new(session, DEFAULT_PROMPT);
-    session.set_echo(true);
-
-    Ok(session)
+    ShellSession::spawn(cmd, std::time::Duration::from_secs(10), false)
 }
+
+// Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 19:51 EST | Date: 2026-12-25
