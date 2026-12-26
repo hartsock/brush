@@ -7,6 +7,7 @@ pub mod builtins;
 pub mod callstack;
 pub mod commands;
 pub mod completion;
+mod datetime;
 pub mod env;
 pub mod error;
 pub mod escape;
@@ -63,3 +64,5 @@ pub use shell::{
 };
 pub use sourceinfo::SourceInfo;
 pub use variables::{ShellValue, ShellVariable};
+
+// Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 19:51 EST | Date: 2026-12-25
