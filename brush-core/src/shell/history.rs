@@ -43,7 +43,7 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
         let mut history = crate::history::History::import(history_file)?;
 
         // As bash does, stamp entries that carry no timestamp in the file with the load time.
-        let load_time = chrono::Utc::now();
+        let load_time = crate::history::ItemTimestamp::now();
         let unstamped: Vec<_> = history
             .iter()
             .filter(|item| item.timestamp.is_none())
@@ -102,14 +102,11 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
             }
 
             // Add it to history.
-            history.add(crate::history::Item {
-                id: 0,
-                command_line: command.to_owned(),
-                timestamp: Some(chrono::Utc::now()),
-                dirty: true,
-            })?;
+            history.add(crate::history::Item::new(command))?;
         }
 
         Ok(())
     }
 }
+
+// Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 19:51 EST | Date: 2026-12-25
