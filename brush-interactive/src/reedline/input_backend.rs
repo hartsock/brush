@@ -149,6 +149,31 @@ impl Drop for ReedlineInputBackend {
     }
 }
 
+/// Reedline can paint a fallback prompt when a cursor-position query times
+/// out. Bound retries separately for I/O errors that still reach the host.
+fn read_with_retry(
+    mut read: impl FnMut() -> std::io::Result<reedline::Signal>,
+) -> Result<ReadResult, ShellError> {
+    let mut attempt = 1;
+    loop {
+        match read() {
+            Ok(reedline::Signal::Success(line)) => return Ok(ReadResult::Input(line)),
+            Ok(reedline::Signal::CtrlC(_)) => return Ok(ReadResult::Interrupted),
+            Ok(reedline::Signal::CtrlD) => return Ok(ReadResult::Eof),
+            Ok(reedline::Signal::HostCommand(cmd)) => return Ok(ReadResult::BoundCommand(cmd)),
+            Ok(_) => return Err(ShellError::UnexpectedInputFailure),
+            Err(err) if attempt < MAX_READ_LINE_ATTEMPTS => {
+                attempt += 1;
+                tracing::debug!(
+                    target: trace_categories::INPUT,
+                    "reedline read_line failed; retrying (attempt {attempt}/{MAX_READ_LINE_ATTEMPTS}): {err}"
+                );
+            }
+            Err(err) => return Err(ShellError::InputError(err)),
+        }
+    }
+}
+
 impl InputBackend for ReedlineInputBackend {
     /// Reads a line of input, using the given prompt.
     ///
@@ -164,46 +189,7 @@ impl InputBackend for ReedlineInputBackend {
             return Ok(ReadResult::Eof);
         };
 
-        let mut attempt: u32 = 1;
-        loop {
-            match reedline.read_line(&prompt) {
-                Ok(reedline::Signal::Success(s)) => return Ok(ReadResult::Input(s)),
-                Ok(reedline::Signal::CtrlC) => return Ok(ReadResult::Interrupted),
-                Ok(reedline::Signal::CtrlD) => return Ok(ReadResult::Eof),
-                Ok(reedline::Signal::ExternalBreak(_)) => {
-                    return Err(ShellError::UnexpectedInputFailure);
-                }
-                Ok(reedline::Signal::HostCommand(cmd)) => return Ok(ReadResult::BoundCommand(cmd)),
-                Ok(_) => return Err(ShellError::UnexpectedInputFailure),
-                // An error here is almost always transient. The prevalent case:
-                // reedline asks the terminal for the cursor position (DSR,
-                // `ESC [ 6 n`) before painting a prompt, and again after an
-                // external program (a `bind -x` command such as atuin's search
-                // UI, fzf, ...) hands the terminal back. crossterm waits a fixed
-                // 2s for the reply and then fails; a terminal busy repainting or
-                // a multiplexer briefly holding the reply is enough to trip it,
-                // and giving up would end the whole interactive session. That
-                // failure happens before any input is read, so re-issuing the
-                // read is safe; retry a bounded number of times before treating
-                // the failure as real. A terminal that never answers therefore
-                // fails after MAX_READ_LINE_ATTEMPTS x 2s rather than 2s.
-                //
-                // The one known exception: reedline restores the terminal mode
-                // *after* computing its result, so if `disable_raw_mode` itself
-                // fails, a line that was already submitted is lost and the retry
-                // prompts afresh. That is a tcsetattr failure on a tty that just
-                // worked; the alternative -- exiting the shell -- loses the same
-                // line and everything else with it.
-                Err(err) if attempt < MAX_READ_LINE_ATTEMPTS => {
-                    attempt += 1;
-                    tracing::debug!(
-                        target: trace_categories::INPUT,
-                        "reedline read_line failed; retrying (attempt {attempt}/{MAX_READ_LINE_ATTEMPTS}): {err}"
-                    );
-                }
-                Err(err) => return Err(ShellError::InputError(err)),
-            }
-        }
+        read_with_retry(|| reedline.read_line(&prompt))
     }
 
     fn get_read_buffer(&self) -> Option<(String, usize)> {
@@ -290,6 +276,34 @@ fn compose_key_bindings(completion_menu_name: &str) -> reedline::Keybindings {
 mod tests {
     use super::*;
 
+    /// A missing cursor reply now has its own fallback. Actual input errors
+    /// still need a bounded retry and must surface the final error.
+    #[test]
+    fn read_errors_are_bounded_and_reported() {
+        let mut attempts = 0;
+        let result = read_with_retry(|| {
+            attempts += 1;
+            Err(std::io::Error::other(format!("failure {attempts}")))
+        });
+        assert_eq!(attempts, 3);
+        assert!(matches!(result, Err(ShellError::InputError(e)) if e.to_string() == "failure 3"));
+    }
+
+    #[test]
+    fn transient_read_error_returns_the_next_signal() {
+        let mut attempts = 0;
+        let result = read_with_retry(|| {
+            attempts += 1;
+            if attempts == 1 {
+                Err(std::io::ErrorKind::Interrupted.into())
+            } else {
+                Ok(reedline::Signal::Success("next".into()))
+            }
+        });
+        assert_eq!(attempts, 2);
+        assert!(matches!(result, Ok(ReadResult::Input(line)) if line == "next"));
+    }
+
     #[test]
     fn history_hint_style_is_theme_adaptive() {
         let style = history_hint_style();
@@ -326,3 +340,5 @@ mod tests {
         assert!(selected_match_text_style.is_underline);
     }
 }
+
+// Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 19:51 EST | Date: 2026-12-25
