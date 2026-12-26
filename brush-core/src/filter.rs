@@ -73,6 +73,42 @@ pub enum PostFilterResult<O> {
 /// Output type for simple command execution.
 pub type SimpleCmdOutput = Result<ExecutionSpawnResult, error::Error>;
 
+/// One synchronous restriction to install on a fresh thread immediately
+/// before it launches a single external program. Use only thread-local
+/// restrictions that the new process inherits.
+pub type SpawnSetup = Box<dyn FnOnce() -> Result<(), error::Error> + Send>;
+
+/// Launch one program with the restrictions selected by
+/// [`CmdExecFilter::spawn_setup`]. Call this only after final authorization.
+///
+/// The normal path invokes `launch` directly. For a restricted launch, the
+/// synchronous operation runs on a disposable thread so a one-way change to
+/// its permissions cannot affect the parent shell or a later pipeline stage.
+/// The returned child still belongs to the caller. A failed setup or thread
+/// creation is a terminating error. No user callback runs after fork.
+pub fn with_spawn_setup<T: Send>(
+    setup: Option<SpawnSetup>,
+    launch: impl FnOnce() -> T + Send,
+) -> Result<T, error::Error> {
+    let Some(setup) = setup else {
+        return Ok(launch());
+    };
+    let runtime = tokio::runtime::Handle::try_current().ok();
+    std::thread::scope(|scope| {
+        let task = std::thread::Builder::new()
+            .spawn_scoped(scope, move || {
+                let _guard = runtime.as_ref().map(tokio::runtime::Handle::enter);
+                setup().map_err(error::Error::into_terminating)?;
+                Ok(launch())
+            })
+            .map_err(|err| error::Error::from(err).into_terminating())?;
+        match task.join() {
+            Ok(result) => result,
+            Err(payload) => std::panic::resume_unwind(payload),
+        }
+    })
+}
+
 /// Output type for external command execution.
 pub type ExternalCmdOutput = Result<ExecutionSpawnResult, error::Error>;
 
@@ -689,6 +725,15 @@ pub trait CmdExecFilter: Clone + Default + Send + Sync + 'static {
         async { Ok(()) }
     }
 
+    /// Selects an optional restriction for the immutable, authorized command.
+    ///
+    /// Brush runs the returned closure on a fresh thread before spawn or
+    /// process replacement. Errors stop execution. The default keeps the
+    /// direct launch path. Do not mutate process-wide state in the closure.
+    fn spawn_setup(&self, _command: &ExternalCommand) -> Option<SpawnSetup> {
+        None
+    }
+
     /// Observes a successfully spawned child and the exact authorized command.
     ///
     /// The child can already run, but its spawn result is not exposed until this
@@ -858,6 +903,18 @@ impl<First: FileOpenFilter, Second: FileOpenFilter> FileOpenFilter for FilterSta
 }
 
 impl<First: CmdExecFilter, Second: CmdExecFilter> CmdExecFilter for FilterStack<First, Second> {
+    fn spawn_setup(&self, command: &ExternalCommand) -> Option<SpawnSetup> {
+        let first = self.first.spawn_setup(command);
+        let second = self.second.spawn_setup(command);
+        match (first, second) {
+            (None, only) | (only, None) => only,
+            (Some(a), Some(b)) => Some(Box::new(move || {
+                a()?;
+                b()
+            })),
+        }
+    }
+
     async fn external_cmd_spawned(
         &self,
         command: &ExternalCommand,
@@ -1740,3 +1797,5 @@ mod tests {
         Ok(())
     }
 }
+
+// Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 22:38 EST | Date: 2026-12-25
