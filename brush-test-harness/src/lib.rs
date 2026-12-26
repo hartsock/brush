@@ -22,6 +22,8 @@
 mod comparison;
 mod config;
 mod execution;
+#[cfg(pty)]
+pub mod pty;
 mod reporting;
 mod runner;
 mod testcase;
@@ -38,3 +40,5 @@ pub use config::{
 pub use execution::RunResult;
 pub use runner::TestRunner;
 pub use testcase::{ShellInvocation, TestCase, TestCaseSet, TestFile};
+
+// Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 19:51 EST | Date: 2026-12-25
