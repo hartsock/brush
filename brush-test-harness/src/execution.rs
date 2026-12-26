@@ -4,8 +4,6 @@ use crate::config::{ShellConfig, WhichShell};
 use crate::testcase::{ShellInvocation, TestCase, TestCaseSet, TestFile};
 use anyhow::{Context, Result};
 use assert_fs::fixture::{FileWriteStr, PathChild};
-#[cfg(pty)]
-use std::os::unix::process::ExitStatusExt;
 #[cfg(unix)]
 use std::os::unix::{fs::PermissionsExt, process::CommandExt};
 use std::{path::PathBuf, process::ExitStatus};
@@ -207,85 +205,41 @@ impl TestCase {
 
     #[cfg(pty)]
     fn run_command_with_pty(&self, cmd: std::process::Command) -> Result<RunResult> {
-        use crate::util::{make_expectrl_output_readable, read_expectrl_log};
-        use expectrl::{Expect, process::Termios as _};
-
-        let mut log = Vec::new();
-        let writer = std::io::Cursor::new(&mut log);
-
         let start_time = std::time::Instant::now();
-        let mut p = expectrl::session::log(expectrl::Session::spawn(cmd)?, writer)?;
-        p.set_echo(true)?;
+        let timeout = std::time::Duration::from_secs(self.timeout_in_seconds.unwrap_or(10));
+        let mut session = crate::pty::Session::spawn(cmd, timeout, true)?;
 
-        if let Some(stdin) = &self.stdin {
-            for line in stdin.lines() {
-                if let Some(expectation) = line.strip_prefix("#expect:") {
-                    if let Err(inner) = p.expect(expectation) {
-                        return Ok(RunResult {
-                            exit_status: ExitStatus::from_raw(1),
-                            stdout: read_expectrl_log(log).unwrap_or_default(),
-                            stderr: std::format!("failed to expect '{expectation}': {inner}"),
-                            duration: start_time.elapsed(),
-                        });
-                    }
-                } else if let Some(control_code) = line.strip_prefix("#send:") {
-                    match control_code.to_lowercase().as_str() {
-                        "ctrl+d" => p.send(expectrl::ControlCode::EndOfTransmission)?,
-                        "tab" => p.send(expectrl::ControlCode::HorizontalTabulation)?,
-                        "enter" => p.send(expectrl::ControlCode::LineFeed)?,
-                        _ => (),
-                    }
-                } else if line.trim() == "#expect-prompt" {
-                    if let Err(inner) = p.expect("test$ ") {
-                        return Ok(RunResult {
-                            exit_status: ExitStatus::from_raw(1),
-                            stdout: read_expectrl_log(log).unwrap_or_default(),
-                            stderr: std::format!("failed to expect prompt: {inner}"),
-                            duration: start_time.elapsed(),
-                        });
-                    }
-                } else {
-                    p.send(line)?;
+        for line in self.stdin.iter().flat_map(|input| input.lines()) {
+            let needle = line
+                .strip_prefix("#expect:")
+                .or_else(|| (line.trim() == "#expect-prompt").then_some("test$ "));
+            if let Some(needle) = needle {
+                session
+                    .expect(needle)
+                    .with_context(|| format!("expected {needle:?}"))?;
+            } else if let Some(key) = line.strip_prefix("#send:") {
+                match key.to_ascii_lowercase().as_str() {
+                    "ctrl+d" => session.send("\x04")?,
+                    "tab" => session.send("\t")?,
+                    "enter" => session.send("\n")?,
+                    _ => anyhow::bail!("unknown PTY control code: {key}"),
                 }
+            } else {
+                session.send(line)?;
             }
         }
 
-        if let Err(inner) = p.expect(expectrl::Eof) {
-            return Ok(RunResult {
-                exit_status: ExitStatus::from_raw(1),
-                stdout: read_expectrl_log(log).unwrap_or_default(),
-                stderr: std::format!("failed to expect EOF: {inner}"),
-                duration: start_time.elapsed(),
-            });
-        }
-
-        let mut wait_status = p.get_process().status()?;
-
-        if matches!(wait_status, expectrl::process::unix::WaitStatus::StillAlive) {
-            // Try to terminate it safely.
-            p.get_process_mut()
-                .kill(expectrl::process::unix::Signal::SIGTERM)?;
-            wait_status = p.get_process().wait()?;
-        }
-
-        let duration = start_time.elapsed();
-        let output = read_expectrl_log(log)?;
-        let cleaned = make_expectrl_output_readable(output);
-
-        match wait_status {
-            expectrl::process::unix::WaitStatus::Exited(_, code) => Ok(RunResult {
-                exit_status: ExitStatus::from_raw(code),
-                stdout: cleaned,
-                stderr: String::new(),
-                duration,
-            }),
-            expectrl::process::unix::WaitStatus::Signaled(_, _, _) => {
-                Err(anyhow::anyhow!("process was signaled"))
-            }
-            _ => Err(anyhow::anyhow!(
-                "unexpected status for process: {wait_status:?}"
-            )),
-        }
+        let (_, exit_status) = session.finish()?;
+        anyhow::ensure!(
+            exit_status.code().is_some(),
+            "process was signaled: {exit_status}"
+        );
+        Ok(RunResult {
+            exit_status,
+            stdout: strip_ansi_escapes::strip_str(session.output()),
+            stderr: String::new(),
+            duration: start_time.elapsed(),
+        })
     }
 
     #[allow(unused_mut, reason = "only mutated on some platforms")]
@@ -329,3 +283,28 @@ impl TestCase {
         })
     }
 }
+
+#[cfg(test)]
+#[cfg(pty)]
+mod tests {
+    use super::*;
+
+    /// The earlier PTY adapter treated the exit code as a raw wait status
+    /// (turning exit 7 into a signal), and parsed text from escaped debug logs.
+    #[test]
+    fn pty_preserves_output_and_exit_status() {
+        let case: TestCase =
+            yaml_serde::from_str("pty: true\nstdin: |\n  #expect:ready\n  test\n  #send:enter\n")
+                .unwrap();
+        let mut cmd = std::process::Command::new("sh");
+        cmd.args([
+            "-c",
+            r#"printf ready; read -r line; printf '%s' "$line\\n雪"; exit 7"#,
+        ]);
+        let result = case.run_command_with_pty(cmd).unwrap();
+        assert_eq!(result.exit_status.code(), Some(7));
+        assert!(result.stdout.ends_with(r"test\n雪"), "{result:?}");
+    }
+}
+
+// Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 19:51 EST | Date: 2026-12-25
