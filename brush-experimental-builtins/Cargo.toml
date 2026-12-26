@@ -22,7 +22,7 @@ default = ['builtin.save']
 workspace = true
 
 [dependencies]
-brush-core = { package = "brush-ocap-core", version = "=0.6.0-rc.1", path = "../brush-core" }
+brush-core = { package = "brush-ocap-core", version = "=0.6.0-rc.2", path = "../brush-core" }
 brush-winnow-args-adapter = { package = "brush-ocap-winnow-args-adapter", version = "=0.1.0-rc.1", path = "../brush-winnow-args-adapter" }
 winnow-args = { version = "0.6.0", default-features = false, features = ["derive", "help-text"] }
 serde_json = { version = "1.0.149", optional = true }
@@ -31,3 +31,5 @@ serde = { version = "1.0.228", optional = true }
 [dev-dependencies]
 tempfile = "3.27.0"
 tokio = { version = "1.52.3", features = ["macros", "rt-multi-thread"] }
+
+# Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 22:38 EST | Date: 2026-12-25
