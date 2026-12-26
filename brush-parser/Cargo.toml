@@ -52,7 +52,7 @@ miette = { version = "7.6.0", features = ["fancy"] }
 pretty_assertions = { version = "1.4.1", features = ["unstable"] }
 serde = { version = "1.0.228", features = ["derive", "rc"] }
 serde_json = "1.0.149"
-serde_yaml = "0.9.34"
+yaml_serde = "0.10.7"
 
 [[bench]]
 name = "parser"
@@ -65,3 +65,5 @@ required-features = ["diagnostics"]
 [[example]]
 name = "serde"
 required-features = ["serde"]
+
+# Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 19:51 EST | Date: 2026-12-25
