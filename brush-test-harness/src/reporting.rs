@@ -5,7 +5,7 @@ use crate::comparison::{
     OracleComparison, SingleExpectationComparison, StringComparison, TestComparison,
 };
 use crate::config::{OutputFormat, TestOptions};
-use crate::util::{make_expectrl_output_readable, write_diff};
+use crate::util::write_diff;
 use anyhow::Result;
 use colored::Colorize;
 use std::io::Write;
@@ -142,7 +142,7 @@ impl TestCaseResult {
                 writeln!(
                     writer,
                     "{}",
-                    indent::indent_all_by(10, make_expectrl_output_readable(oracle_string))
+                    indent::indent_all_by(10, strip_ansi_escapes::strip_str(oracle_string))
                 )?;
 
                 writeln!(
@@ -161,7 +161,7 @@ impl TestCaseResult {
                 writeln!(
                     writer,
                     "{}",
-                    indent::indent_all_by(10, make_expectrl_output_readable(test_string))
+                    indent::indent_all_by(10, strip_ansi_escapes::strip_str(test_string))
                 )?;
             }
             StringComparison::Same(s) => {
@@ -484,3 +484,5 @@ fn report_results_junit(results: Vec<TestCaseSetResults>, options: &TestOptions)
 
     Ok(())
 }
+
+// Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 19:51 EST | Date: 2026-12-25
