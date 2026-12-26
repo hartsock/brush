@@ -91,6 +91,10 @@ async fn shell(filter: BudgetFilter, interactive: bool) -> Result<Shell<BudgetEx
             brush_builtins::BuiltinSet::BashMode,
         ))
         .interactive(interactive)
+        // Interactive startup used to run the host's rc files before the
+        // test script, spending its command budget or waiting for input.
+        .profile(brush_core::ProfileLoadBehavior::Skip)
+        .rc(brush_core::RcLoadBehavior::Skip)
         .do_not_inherit_env(true)
         .skip_well_known_vars(true)
         .build()
@@ -292,3 +296,5 @@ fn termination_is_explicit_and_survives_builtin_wrapping() {
     ));
     assert!(wrapped.is_terminating());
 }
+
+// Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 19:51 EST | Date: 2026-12-25
