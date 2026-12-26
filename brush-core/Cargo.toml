@@ -19,7 +19,7 @@ workspace = true
 
 [features]
 default = []
-serde = ["dep:serde", "brush-parser/serde", "rpds/serde", "chrono/serde"]
+serde = ["dep:serde", "brush-parser/serde", "rpds/serde", "jiff/serde"]
 experimental-parser = ["brush-parser/winnow-parser"]
 
 [dependencies]
@@ -29,13 +29,13 @@ brush-parser = { package = "brush-ocap-parser", version = "=0.5.0-rc.1", path = 
 bon = "3.9.1"
 cached = "2.0.2"
 cfg-if = "1.0.4"
-chrono = "0.4.44"
 clap = { version = "4.6.0", features = ["derive", "wrap_help"] }
 color-print = "0.3.7"
 fancy-regex = "0.19.0"
 futures = "0.3.32"
 inherent = "1.0.13"
 itertools = "0.14.0"
+jiff = "0.2.38"
 normalize-path = "0.2.1"
 rand = "0.10.0"
 rpds = "1.2.0"
@@ -81,6 +81,8 @@ terminfo = "0.9.0"
 uzers = "0.12.2"
 
 [target.wasm32-unknown-unknown.dependencies]
+# SystemTime::now has no implementation in browsers. WASI has its own clock.
+jiff = { version = "0.2.38", features = ["js"] }
 getrandom = { version = "0.4.2", features = ["wasm_js"] }
 uuid = { version = "1.23.1", features = ["js"] }
 
@@ -89,3 +91,5 @@ anyhow = "1.0.102"
 serde_json = "1.0.149"
 pretty_assertions = { version = "1.4.1", features = ["unstable"] }
 tempfile = "3.27.0"
+
+# Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 19:51 EST | Date: 2026-12-25
