@@ -16,7 +16,7 @@
 //! tend to appear only with a real controlling terminal — piped stdin bypasses the
 //! whole path. (See issue #1318 for an example of such a regression.)
 
-// Only compile this for platforms supported by expectrl's pty backend.
+// Only compile this for platforms supported by the test harness's pty backend.
 #![cfg(any(
     target_os = "linux",
     target_os = "android",
@@ -29,11 +29,7 @@
 use anyhow::Context;
 use std::time::Duration;
 
-use expectrl::{
-    Expect, Session,
-    process::unix::{PtyStream, UnixProcess},
-    stream::log::LogStream,
-};
+use brush_test_harness::pty::Session as PtySession;
 
 /// Bound on how long we wait for the shell to become responsive. A healthy shell prompts
 /// in well under a second; the generous margin only accommodates slow CI machines. Kept
@@ -116,8 +112,6 @@ fn login_shell_as_grandchild_starts_promptly() -> anyhow::Result<()> {
 // Helpers
 //
 
-type PtySession = Session<UnixProcess, LogStream<PtyStream, std::io::Stdout>>;
-
 /// Builds a hermetic brush invocation that, unlike the sessions in `interactive_tests.rs`,
 /// leaves the input backend at its default (reedline/crossterm) — the backend real
 /// terminal sessions use.
@@ -140,14 +134,7 @@ fn brush_command(extra_args: &[&str]) -> std::process::Command {
 }
 
 fn spawn_shell(cmd: std::process::Command) -> anyhow::Result<PtySession> {
-    let session = Session::spawn(cmd)?;
-    let mut session = expectrl::session::log(session, std::io::stdout())?;
-
-    // Enforce a bounded expect timeout so a startup hang fails fast with a clear error
-    // instead of relying on the outer test-harness timeout.
-    session.set_expect_timeout(Some(STARTUP_TIMEOUT));
-
-    Ok(session)
+    PtySession::spawn(cmd, STARTUP_TIMEOUT, false)
 }
 
 /// Asserts the shell comes up and responds to input within `STARTUP_TIMEOUT`.
@@ -162,9 +149,7 @@ fn expect_responsive_shell(mut session: PtySession, expect_prompt: bool) -> anyh
         .context("Shell did not respond to input within the startup timeout")?;
 
     session.send_line("exit")?;
-    session
-        .expect(expectrl::Eof)
-        .context("Shell did not exit cleanly")?;
+    session.finish().context("Shell did not exit cleanly")?;
 
     Ok(())
 }
@@ -177,12 +162,9 @@ fn expect_answering_queries(session: &mut PtySession, needle: &str) -> anyhow::R
     const CURSOR_POSITION_QUERY: &str = "\x1b[6n";
 
     loop {
-        let captures = session.expect(expectrl::Any::boxed(vec![
-            Box::new(needle.to_owned()),
-            Box::new(CURSOR_POSITION_QUERY.to_owned()),
-        ]))?;
+        let (index, _) = session.expect_any(&[needle, CURSOR_POSITION_QUERY])?;
 
-        if captures.get(0) == Some(CURSOR_POSITION_QUERY.as_bytes()) {
+        if index == 1 {
             // Report the cursor as being at row 1, column 1.
             session.send("\x1b[1;1R")?;
         } else {
@@ -190,3 +172,5 @@ fn expect_answering_queries(session: &mut PtySession, needle: &str) -> anyhow::R
         }
     }
 }
+
+// Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 19:51 EST | Date: 2026-12-25
