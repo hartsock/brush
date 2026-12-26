@@ -16,14 +16,13 @@ versions, and GitHub release URLs when performing it.
 | Package | Candidate version | Rust library name | Fork dependencies |
 | --- | --- | --- | --- |
 | `brush-ocap-parser` | `0.5.0-rc.1` | `brush_parser` | None |
-| `brush-ocap-core` | `0.6.0-rc.1` | `brush_core` | Parser |
-| `brush-ocap-builtins` | `0.3.0-rc.1` | `brush_builtins` | Core, parser |
-| `brush-ocap-coreutils-builtins` | `0.2.0-rc.1` | `brush_coreutils_builtins` | None |
+| `brush-ocap-core` | `0.6.0-rc.2` | `brush_core` | Parser |
+| `brush-ocap-builtins` | `0.3.0-rc.2` | `brush_builtins` | Core, parser |
+| `brush-ocap-coreutils-builtins` | `0.2.0-rc.2` | `brush_coreutils_builtins` | None |
 
-The parser must travel with this release: the current AST places extended tests
-in `CompoundCommand`, while the published upstream parser 0.4.0 places them in
-`Command`. A successful workspace build with path dependencies does not prove
-that the published core will resolve a compatible parser.
+This candidate updates core, builtins and coreutils. Parser stays at
+`0.5.0-rc.1`. The filter API shares parser types across packages, so each
+consumer must use the same parser release.
 
 The manifests use these four package names and versions while preserving the
 Rust library names. Dependency aliases throughout the workspace keep existing
@@ -48,14 +47,13 @@ Record any unavailable platform or external check explicitly. Cross-platform
 claims need Linux, macOS, and Windows evidence; a host-only pass is not that
 evidence.
 
-Select the four packages explicitly when checking the archives:
+Use Rust 1.89 or later to check all three changed packages together.
 
 ```sh
 cargo package --locked --registry crates-io \
-  -p brush-ocap-parser@0.5.0-rc.1 \
-  -p brush-ocap-core@0.6.0-rc.1 \
-  -p brush-ocap-builtins@0.3.0-rc.1 \
-  -p brush-ocap-coreutils-builtins@0.2.0-rc.1 \
+  -p brush-ocap-core@0.6.0-rc.2 \
+  -p brush-ocap-builtins@0.3.0-rc.2 \
+  -p brush-ocap-coreutils-builtins@0.2.0-rc.2 \
   --target-dir target/fork-release
 ```
 
@@ -75,25 +73,15 @@ a staging registry before uploading; do not replace verification with
 ## Publish the fork
 
 Authenticate through Cargo's credential provider or interactive `cargo login`.
-Check the publisher identity and package permissions without displaying tokens
-or putting them in command arguments, logs, or this repository. The first parser
-publication creates a new package; confirm that the publishing account can do
-that as well as update the existing three fork packages.
-
-Upload from the exact validated commit in this order, waiting for each version
-to become available in the crates.io index before its dependent package:
+Check publisher permissions for all three packages without displaying tokens.
+Upload from the verified commit and wait for the core index entry before
+publishing builtins.
 
 ```sh
-cargo publish --locked --registry crates-io -p brush-ocap-parser@0.5.0-rc.1
-cargo publish --locked --registry crates-io -p brush-ocap-core@0.6.0-rc.1
-cargo publish --locked --registry crates-io -p brush-ocap-builtins@0.3.0-rc.1
-cargo publish --locked --registry crates-io -p brush-ocap-coreutils-builtins@0.2.0-rc.1
+cargo publish --locked --registry crates-io -p brush-ocap-core@0.6.0-rc.2
+cargo publish --locked --registry crates-io -p brush-ocap-builtins@0.3.0-rc.2
+cargo publish --locked --registry crates-io -p brush-ocap-coreutils-builtins@0.2.0-rc.2
 ```
-
-Coreutils is independent of the other three; placing it last keeps the release
-record consistent. Do not publish a workspace-wide wildcard. Cargo does not
-read `release-plz.toml`, so explicit package selection also matters for manual
-uploads. Do not use `--allow-dirty` or `--no-verify` for the release uploads.
 
 For subsequent releases, `release-plz.toml` disables processing, registry
 publication, and tags by default, then enables only the four fork package
@@ -113,10 +101,10 @@ path.
 ## Prove Newt against the published fork
 
 Resolve all four versions from the registry in a fresh consumer build with no
-path or git patches for Brush. Update Bridle's direct parser dependency as well
-as its core and builtin dependencies: filter signatures must share one parser
-package identity. Keep fork prerelease requirements explicit in the downstream
-manifest and lockfile.
+path or git patches for Brush. Update Bridle's core, builtins and coreutils
+pins to the second candidates listed above. Keep the parser at
+`=0.5.0-rc.1` across consumers so filter signatures share one parser type.
+Verify the exact versions in the downstream manifest and lockfile.
 
 Run the real Newt worker fixtures for native Cargo pipelines and formatting,
 pre-execution permission denial with no effects, sibling filesystem denial,
@@ -132,3 +120,5 @@ prerelease bookkeeping, and Newt-specific integration out of that change.
 Do not claim an upstream merge or a released upstream replacement until each
 has happened. Retire the fork dependency only after the upstream release
 provides the required behavior and passes the same consumer tests.
+
+Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 22:38 EST | Date: 2026-12-25
