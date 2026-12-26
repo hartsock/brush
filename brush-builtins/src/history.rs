@@ -191,15 +191,11 @@ fn display_history(
     let skip_count = item_count - max_entries.unwrap_or(item_count);
 
     for (i, item) in history.iter().skip(skip_count).enumerate() {
-        let mut formatted_timestamp = String::new();
-
-        if let Some(timestamp) = item.timestamp {
-            let local_timestamp = timestamp.with_timezone(&chrono::Local);
-            if let Some(time_format) = &config.time_format {
-                let fmt_items = chrono::format::StrftimeItems::new(time_format);
-                formatted_timestamp = local_timestamp.format_with_items(fmt_items).to_string();
-            }
-        }
+        let formatted_timestamp = config
+            .time_format
+            .as_deref()
+            .and_then(|format| item.formatted_timestamp(format))
+            .unwrap_or_default();
 
         // Output format is something like:
         //     1  echo hello world
@@ -244,3 +240,5 @@ mod tests {
         Ok(())
     }
 }
+
+// Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 19:51 EST | Date: 2026-12-25
