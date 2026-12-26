@@ -1,3 +1,4 @@
+# HOOK PARITY with .githooks/pre-push. Review the local checks when this workflow changes.
 name: "CI"
 on:
   pull_request:
@@ -219,6 +220,16 @@ jobs:
         with:
           tool: ${{ matrix.cross_tool_to_install }}
 
+      # Both configurations compile even if asking for the current time would
+      # panic in a browser. Check the exact graph used for the minimal shell.
+      - name: Check browser clock support
+        if: matrix.target == 'wasm32-unknown-unknown'
+        shell: bash
+        run: |
+          features=$(cargo tree --locked -p brush-shell --target wasm32-unknown-unknown \
+            --no-default-features --features minimal -e normal -i jiff --depth 0 --format '{f}')
+          [[ ",$features," == *,js,* ]]
+
       - name: "Build (native)"
         if: ${{ matrix.target == '' }}
         env:
@@ -435,9 +446,8 @@ jobs:
         include:
           - rust-version: "stable"
             build_check_args: ""
-          # The application-tier crates declare a higher MSRV than the
-          # workspace-wide one, so they can't be built by the MSRV toolchain;
-          # see docs/reference/msrv-policy.md.
+          # Application crates and bundled coreutils require newer Rust.
+          # See docs/reference/msrv-policy.md for their compiler requirements.
           - rust-version: "1.88.0"
             build_check_args: "--workspace-msrv"
 
@@ -468,6 +478,12 @@ jobs:
 
       - name: Check
         run: cargo xtask check build ${{ matrix.build_check_args }}
+
+      - name: Check bundled coreutils on its minimum Rust version
+        if: matrix.rust-version == '1.88.0' && runner.os == 'Linux'
+        run: |
+          rustup toolchain install 1.89.0 --profile minimal
+          cargo +1.89.0 check --locked --all-targets --all-features -p brush-ocap-coreutils-builtins
 
       - name: Clippy check
         if: matrix.rust-version == 'stable'
@@ -806,3 +822,5 @@ jobs:
           done
 
           exit ${result}
+
+# Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 19:51 EST | Date: 2026-12-25
