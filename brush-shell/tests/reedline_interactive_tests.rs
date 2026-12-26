@@ -12,7 +12,7 @@
 //! terminal emulator and answer each query themselves (or, for the timeout
 //! test, deliberately withhold an answer).
 
-// Only compile this for platforms supported by expectrl's pty backend.
+// Only compile this for platforms supported by the test harness's pty backend.
 #![cfg(any(
     target_os = "linux",
     target_os = "macos",
@@ -26,11 +26,7 @@
 use std::time::Duration;
 
 use anyhow::Context;
-use expectrl::{
-    Expect, Session,
-    process::unix::{PtyStream, UnixProcess},
-    stream::log::LogStream,
-};
+use brush_test_harness::pty::Session as ShellSession;
 
 const PROMPT: &str = "brush> ";
 const DSR_QUERY: &str = "\x1b[6n";
@@ -39,6 +35,22 @@ const DSR_REPLY: &str = "\x1b[1;1R";
 /// OSC 633 markers bracketing a command: emitted before it runs, and after.
 const COMMAND_STARTED: &str = "\x1b]633;C";
 const COMMAND_FINISHED: &str = "\x1b]633;D";
+
+/// Reedline passes the cancelled text along with Ctrl+C. Discard the draft,
+/// keep the interrupted exit status and accept another command.
+#[test]
+fn interrupt_discards_the_buffer() -> anyhow::Result<()> {
+    let mut session = start_reedline_session_with(|cmd| {
+        cmd.env_remove("BRUSH_CANCELLED_DRAFT");
+    })?;
+    expect_next_prompt(&mut session, 0)?;
+    session.send("BRUSH_CANCELLED_DRAFT=executed")?;
+    session.send("\x03")?;
+    expect_next_prompt(&mut session, 0)?;
+    session.send_line("echo status-$?-draft-${BRUSH_CANCELLED_DRAFT-unset}")?;
+    session.expect("status-130-draft-unset")?;
+    Ok(())
+}
 
 /// A key bound with `bind -x` must run its command and leave the shell
 /// alive. Regression test for reedline >= 0.48 delivering such keys as
@@ -164,37 +176,37 @@ fn transient_cursor_query_timeout_is_retried() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The retry is bounded: a terminal that never answers must make the shell
-/// give up (three attempts, ~2s each) rather than loop forever.
+/// Reedline 0.53 asks once for the prompt anchor and once more during the
+/// first paint. Even a terminal that answers neither must get a usable prompt.
 #[test]
-fn unanswered_cursor_queries_eventually_fail_the_read() -> anyhow::Result<()> {
+fn unanswered_cursor_queries_fall_back_to_a_working_prompt() -> anyhow::Result<()> {
     let mut session = start_reedline_session()?;
     expect_next_prompt(&mut session, 0)?;
 
     session.send_line("echo BEFORE_$((7*6))")?;
     session.expect("BEFORE_42")?;
-
-    // Never answer. Exactly three queries, then the shell exits on the error.
-    for attempt in 1..=3 {
+    for attempt in 1..=2 {
         session
             .expect(DSR_QUERY)
             .with_context(|| format!("no cursor-position query for attempt {attempt}"))?;
     }
-    session
-        .expect("The cursor position could not be read")
-        .context("shell did not report the exhausted query")?;
-    session
-        .expect(expectrl::Eof)
-        .context("shell did not exit after exhausting retries")?;
+    let (index, _) = session.expect_any(&[PROMPT, DSR_QUERY])?;
+    assert_eq!(index, 0, "repeated unanswered cursor queries");
 
+    session.send_line("echo AFTER_$((6*7))")?;
+    session
+        .expect("AFTER_42")
+        .context("fallback prompt was not interactive")?;
+    expect_next_prompt(&mut session, 0)?;
+    session.send_line("exit 0")?;
+    let (_, status) = session.finish()?;
+    assert!(status.success());
     Ok(())
 }
 
 //
 // Helpers
 //
-
-type ShellSession = Session<UnixProcess, LogStream<PtyStream, std::io::Stdout>>;
 
 /// Waits for the cursor-position query that precedes a prompt paint, answers
 /// it, and then waits for the prompt. The first `withhold` queries are left
@@ -238,14 +250,8 @@ fn start_reedline_session_with(
     cmd.env("TERM", "xterm-256color");
     configure(&mut cmd);
 
-    let session = expectrl::session::Session::spawn(cmd)?;
-
-    // N.B. Replace with `session` directly to disable logging of the session.
-    let mut session = expectrl::session::log(session, std::io::stdout())?;
-
-    // The timeout tests deliberately let ~2s crossterm timeouts elapse, up
-    // to three in a row (MAX_READ_LINE_ATTEMPTS) for the exhaustion test.
-    session.set_expect_timeout(Some(Duration::from_secs(15)));
-
-    Ok(session)
+    // Allow the deliberately unanswered cursor queries to time out (~2s each).
+    ShellSession::spawn(cmd, Duration::from_secs(15), false)
 }
+
+// Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 19:51 EST | Date: 2026-12-25
