@@ -49,7 +49,7 @@ impl TestRunner {
             let entry = entry.unwrap();
 
             let yaml_file = std::fs::File::open(entry.as_path())?;
-            let mut test_case_set: TestCaseSet = serde_yaml::from_reader(yaml_file)
+            let mut test_case_set: TestCaseSet = yaml_serde::from_reader(yaml_file)
                 .context(format!("parsing {}", entry.to_string_lossy()))?;
 
             test_case_set.source_dir = entry.parent().unwrap().to_path_buf();
@@ -709,3 +709,5 @@ fn check_snapshot(
         message: String::from("Snapshot testing requires the 'insta' feature to be enabled"),
     }
 }
+
+// Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 19:51 EST | Date: 2026-12-25
