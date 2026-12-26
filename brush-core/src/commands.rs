@@ -916,7 +916,9 @@ pub(crate) async fn execute_external_command(
         request.args.join(OsStr::new(" ")).display()
     );
 
-    match context.shell.process_launcher().spawn(request) {
+    let setup = context.shell.cmd_exec_filter().spawn_setup(command);
+    let launcher = context.shell.process_launcher();
+    match crate::filter::with_spawn_setup(setup, || launcher.spawn(request))? {
         Ok(mut child) => {
             register_child(&context, command, &mut child).await?;
             Ok(ExecutionSpawnResult::StartedProcess(child))
