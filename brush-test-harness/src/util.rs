@@ -1,7 +1,6 @@
 //! Utility functions for the test harness.
 
 use anyhow::Result;
-use descape::UnescapeExt;
 
 /// Get the OS ID from /etc/os-release file.
 /// Returns the value of the ID field, which is the canonical OS identifier.
@@ -14,33 +13,6 @@ pub fn get_host_os_id() -> Option<String> {
             Some(info.id)
         }
     })
-}
-
-/// Reads and processes the expectrl log output.
-#[cfg(pty)]
-pub fn read_expectrl_log(log: Vec<u8>) -> Result<String> {
-    let output_str = String::from_utf8(log)?;
-    let output: String = output_str
-        .lines()
-        .filter(|line| line.starts_with("read:"))
-        .map(|line| {
-            line.strip_prefix("read: \"")
-                .unwrap()
-                .strip_suffix('"')
-                .unwrap()
-        })
-        .collect();
-
-    Ok(output)
-}
-
-/// Makes expectrl output human-readable by unescaping and stripping ANSI codes.
-pub fn make_expectrl_output_readable<S: AsRef<str>>(output: S) -> String {
-    // Unescape the escaping done by expectrl's logging mechanism.
-    let unescaped = output.as_ref().to_unescaped().unwrap().to_string();
-
-    // Remove VT escape sequences.
-    strip_ansi_escapes::strip_str(unescaped)
 }
 
 /// Writes a diff between two strings to a writer.
@@ -107,3 +79,5 @@ pub fn get_bash_version_str(bash_path: &std::path::Path) -> Result<String> {
 
     Ok(ver_str)
 }
+
+// Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 19:51 EST | Date: 2026-12-25
