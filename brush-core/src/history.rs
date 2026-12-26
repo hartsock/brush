@@ -1,6 +1,5 @@
 //! Facilities for tracking and persisting the shell's command history.
 
-use chrono::Utc;
 use std::{
     io::{BufRead, Read, Write},
     path::Path,
@@ -56,7 +55,7 @@ impl History {
             // Look for timestamp comments; ignore other comment lines.
             if let Some(comment) = line.strip_prefix("#") {
                 if let Ok(seconds_since_epoch) = comment.trim().parse() {
-                    next_timestamp = ItemTimestamp::from_timestamp(seconds_since_epoch, 0);
+                    next_timestamp = ItemTimestamp::from_second(seconds_since_epoch).ok();
                 } else {
                     next_timestamp = None;
                 }
@@ -199,7 +198,10 @@ impl History {
                 }
 
                 if write_timestamps && let Some(timestamp) = item.timestamp {
-                    writeln!(file, "#{}", timestamp.timestamp())?;
+                    // Jiff truncates toward zero. Bash records the second containing the instant.
+                    let seconds =
+                        timestamp.as_second() - i64::from(timestamp.subsec_nanosecond() < 0);
+                    writeln!(file, "#{seconds}")?;
                 }
 
                 writeln!(file, "{}", item.command_line)?;
@@ -255,7 +257,7 @@ impl History {
 }
 
 /// Represents a timestamp for a history item.
-pub type ItemTimestamp = chrono::DateTime<Utc>;
+pub type ItemTimestamp = jiff::Timestamp;
 
 /// Represents an item in the history.
 #[derive(Clone, Default)]
@@ -266,12 +268,22 @@ pub struct Item {
     /// The actual command line.
     pub command_line: String,
     /// The timestamp when the command was started.
+    #[cfg_attr(
+        feature = "serde",
+        serde(serialize_with = "crate::datetime::serialize_timestamp")
+    )]
     pub timestamp: Option<ItemTimestamp>,
     /// Whether or not the item is dirty, i.e., has not yet been written to backing storage.
     pub dirty: bool,
 }
 
 impl Item {
+    /// Format the command timestamp in the local time zone for `HISTTIMEFORMAT`.
+    pub fn formatted_timestamp(&self, format: &str) -> Option<String> {
+        let local = self.timestamp?.to_zoned(jiff::tz::TimeZone::system());
+        Some(crate::datetime::format(&local, format))
+    }
+
     /// Constructs a new `Item` with the given command line.
     ///
     /// # Arguments
@@ -281,7 +293,7 @@ impl Item {
         Self {
             id: 0, // NOTE: ID will be assigned when added to the history.
             command_line: command_line.into(),
-            timestamp: Some(chrono::Utc::now()),
+            timestamp: Some(ItemTimestamp::now()),
             dirty: true,
         }
     }
@@ -501,3 +513,43 @@ impl<'a> Iterator for Search<'a> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A timestamp migration must preserve Bash's seconds marker and unstamped entries.
+    #[test]
+    fn history_file_preserves_timestamp_comments() {
+        let input = "#1735133696\necho one\necho two\n#-1\necho three\n";
+        let mut history = History::import(input.as_bytes()).unwrap();
+        // Negative fractions belong to the preceding second, not the epoch.
+        let mut last = history.get(2).cloned().unwrap();
+        last.timestamp = Some("1969-12-31T23:59:59.500Z".parse().unwrap());
+        history.update_by_id(last.id, last).unwrap();
+        let output = tempfile::NamedTempFile::new().unwrap();
+        history.flush(output.path(), false, false, true).unwrap();
+        assert_eq!(std::fs::read_to_string(output.path()).unwrap(), input);
+    }
+
+    /// Saved shell sessions use UTC and groups of three fractional digits.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn saved_items_keep_existing_timestamp_encoding() {
+        for timestamp in [
+            "null",
+            r#""2024-12-25T12:34:56Z""#,
+            r#""2024-12-25T12:34:56.100Z""#,
+            r#""2024-12-25T12:34:56.123400Z""#,
+            r#""2024-12-25T12:34:56.123456780Z""#,
+        ] {
+            let json = format!(
+                r#"{{"id":1,"command_line":"echo ok","timestamp":{timestamp},"dirty":false}}"#
+            );
+            let item: Item = serde_json::from_str(&json).unwrap();
+            assert_eq!(serde_json::to_string(&item).unwrap(), json);
+        }
+    }
+}
+
+// Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 19:51 EST | Date: 2026-12-25
