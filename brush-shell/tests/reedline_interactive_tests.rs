@@ -36,6 +36,70 @@ const DSR_REPLY: &str = "\x1b[1;1R";
 const COMMAND_STARTED: &str = "\x1b]633;C";
 const COMMAND_FINISHED: &str = "\x1b]633;D";
 
+/// A settled miss used to leave "NO RECORDS FOUND" below the command.
+/// Match the fzf directory case and inspect the completed repaint so a
+/// capture before Tab is handled cannot pass the test.
+#[test]
+fn empty_directory_completion_leaves_the_command_on_the_last_line() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("d55");
+    std::fs::create_dir(&dir)?;
+    std::fs::write(dir.join("xxx"), "")?;
+
+    let mut session = start_reedline_session_with(|cmd| {
+        cmd.current_dir(root.path()).env("HISTFILE", "");
+    })?;
+    expect_next_prompt(&mut session, 0)?;
+    session.send_line("_none() { COMPREPLY=(); }; complete -o plusdirs -F _none cd")?;
+    expect_next_prompt(&mut session, 0)?;
+
+    session.send("cd d55/xx")?;
+    session.expect("cd d55/xx")?;
+    assert_eq!(tab_repaint(&mut session)?, "cd d55/xx");
+
+    // Erase /xx and try again. The only matching directory must still
+    // complete on one Tab and the next Enter must submit the command.
+    session.send("\x7f\x7f\x7f")?;
+    assert_eq!(tab_repaint(&mut session)?, "cd d55/");
+    session.send("\r")?;
+    expect_next_prompt(&mut session, 0)?;
+    session.send_line("echo ENTERED-${PWD##*/}")?;
+    session.expect("ENTERED-d55")?;
+    Ok(())
+}
+
+/// A nonempty result still opens a navigable menu. Tab moves the selection,
+/// Enter accepts it, and a separate Enter executes the completed command.
+#[test]
+fn multiple_completions_still_offer_a_selection() -> anyhow::Result<()> {
+    let mut session = start_reedline_session_with(|cmd| {
+        cmd.env("HISTFILE", "");
+    })?;
+    expect_next_prompt(&mut session, 0)?;
+    session.send_line("complete -W 'amber blue' echo")?;
+    expect_next_prompt(&mut session, 0)?;
+    session.send("echo ")?;
+    session.expect("echo ")?;
+    let menu = tab_repaint(&mut session)?.to_ascii_lowercase();
+    assert!(menu.contains("amber") && menu.contains("blue"), "{menu:?}");
+    session.send("\t")?;
+    session.expect(">BLUE")?;
+    session.send("\r")?;
+    session.expect("echo blue")?;
+    session.send("\r")?;
+    session.expect("\r\nblue\r\n")?;
+    Ok(())
+}
+
+/// A shell completer can scroll the terminal. Reedline checks the prompt
+/// position again, then sends a synchronized repaint including any menu.
+fn tab_repaint(session: &mut ShellSession) -> anyhow::Result<String> {
+    session.send("\t")?;
+    expect_next_prompt(session, 0)?;
+    let frame = session.expect("\x1b[?2026l")?;
+    Ok(strip_ansi_escapes::strip_str(frame))
+}
+
 /// Reedline passes the cancelled text along with Ctrl+C. Discard the draft,
 /// keep the interrupted exit status and accept another command.
 #[test]
@@ -254,4 +318,4 @@ fn start_reedline_session_with(
     ShellSession::spawn(cmd, Duration::from_secs(15), false)
 }
 
-// Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 19:51 EST | Date: 2026-12-25
+// Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 22:02 EST | Date: 2026-12-25
