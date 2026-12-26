@@ -46,7 +46,9 @@ done <<< "$packages"
 cargo fmt --all -- --check
 if [[ -z $packages ]]; then scope=(--workspace); fi
 cargo clippy --locked "${scope[@]}" --all-targets -- -D warnings
-cargo test --locked "${scope[@]}" --lib --bins
+# Match the CI runner's discovery. Asking Cargo for --bins explicitly
+# would opt the test=false libFuzzer entry points back into unit tests.
+cargo nextest run --locked "${scope[@]}" -E 'kind(lib) or kind(bin)' --no-tests=pass
 if grep -qx brush-ocap-core <<< "$packages"; then
     cargo test --locked -p brush-ocap-core --test spawn_registration --test filter_execution_contracts
     cargo test --locked -p brush-ocap-core --features serde --lib history::tests
@@ -58,4 +60,4 @@ if grep -qx brush-shell <<< "$packages"; then
     cargo test --locked -p brush-shell --test brush-interactive-tests --test pty_startup_tests --test reedline_interactive_tests
 fi
 
-# Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 19:51 EST | Date: 2026-12-25
+# Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 20:22 EST | Date: 2026-12-25
