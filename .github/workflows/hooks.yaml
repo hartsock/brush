@@ -1,3 +1,4 @@
+# HOOK PARITY with .githooks/pre-push. The full repository checks below run in CI.
 # Every hook defined in .pre-commit-config.yaml: file hygiene, spelling,
 # workflow analysis, link checking, the cargo-deny audit, and rustfmt. Runs the
 # same `cargo xtask check hooks` a contributor runs.
@@ -64,3 +65,5 @@ jobs:
       - name: Show changes made by hooks
         if: failure()
         run: git diff
+
+# Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 19:51 EST | Date: 2026-12-25
