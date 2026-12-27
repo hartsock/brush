@@ -461,7 +461,7 @@ dependencies = [
  "tokio",
  "tracing",
  "utf8-chars",
- "uucore",
+ "uucore 0.12.0",
  "winnow-args",
 ]
 
@@ -594,7 +594,7 @@ dependencies = [
  "uu_wc",
  "uu_whoami",
  "uu_yes",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -4519,7 +4519,7 @@ dependencies = [
  "clap",
  "fluent",
  "platform-info",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -4531,7 +4531,7 @@ dependencies = [
  "clap",
  "fluent",
  "uu_checksum_common",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -4543,7 +4543,7 @@ dependencies = [
  "clap",
  "fluent",
  "rustix",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -4555,7 +4555,7 @@ dependencies = [
  "clap",
  "fluent",
  "uu_base32",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -4566,7 +4566,7 @@ checksum = "77fada76eea75e7e60d9cab3604579b92ca8385c877c916764a58fa13f9caa6f"
 dependencies = [
  "clap",
  "fluent",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -4578,7 +4578,7 @@ dependencies = [
  "clap",
  "fluent",
  "uu_base32",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -4592,7 +4592,7 @@ dependencies = [
  "memchr",
  "rustix",
  "thiserror 2.0.21",
- "uucore",
+ "uucore 0.13.0",
  "windows-sys 0.61.2",
 ]
 
@@ -4604,7 +4604,7 @@ checksum = "048de4a74ca60013b2eab839de6148f848f289382981e309a3467182150c6b80"
 dependencies = [
  "clap",
  "fluent",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -4616,7 +4616,7 @@ dependencies = [
  "clap",
  "fluent",
  "uu_checksum_common",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -4627,7 +4627,7 @@ checksum = "5c6072e6d6bf32fd27b2a2dab63580c8e15a198440efc5fe8bc6c3c6a4e4372f"
 dependencies = [
  "clap",
  "fluent",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -4644,7 +4644,7 @@ dependencies = [
  "nix 0.31.4",
  "rustix",
  "thiserror 2.0.21",
- "uucore",
+ "uucore 0.13.0",
  "walkdir 2.5.1",
  "windows-sys 0.61.2",
 ]
@@ -4659,7 +4659,7 @@ dependencies = [
  "fluent",
  "regex",
  "thiserror 2.0.21",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -4672,7 +4672,7 @@ dependencies = [
  "clap",
  "fluent",
  "memchr",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -4692,7 +4692,7 @@ dependencies = [
  "parse_datetime",
  "rustix",
  "thiserror 2.0.21",
- "uucore",
+ "uucore 0.13.0",
  "windows-sys 0.61.2",
 ]
 
@@ -4708,7 +4708,7 @@ dependencies = [
  "num-integer",
  "rustix",
  "thiserror 2.0.21",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -4722,7 +4722,7 @@ dependencies = [
  "rustix",
  "thiserror 2.0.21",
  "unicode-width 0.2.3",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -4733,7 +4733,7 @@ checksum = "17ec3efc79a3283843eada7b1da8e438c9d0f6bc2846bff6f7fecd702f6228c4"
 dependencies = [
  "clap",
  "uu_ls",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -4744,7 +4744,7 @@ checksum = "75f71e750e0b65d505418096200ecc9de38cb1bc133c69758aab7ab5f451a494"
 dependencies = [
  "clap",
  "fluent",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -4755,7 +4755,7 @@ checksum = "c89f8e3ece4d62e49ba3f029e8637344c6e4fa5c3e39006a2c8362307da86e94"
 dependencies = [
  "clap",
  "fluent",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -4769,7 +4769,7 @@ dependencies = [
  "glob",
  "rustc-hash",
  "thiserror 2.0.21",
- "uucore",
+ "uucore 0.13.0",
  "windows-sys 0.61.2",
 ]
 
@@ -4781,7 +4781,7 @@ checksum = "af4a2d81b66472e0c1dba0578faacda96618e4e88ca12944bb524ea28e579289"
 dependencies = [
  "clap",
  "fluent",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -4794,7 +4794,7 @@ dependencies = [
  "fluent",
  "nix 0.31.4",
  "thiserror 2.0.21",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -4807,7 +4807,7 @@ dependencies = [
  "fluent",
  "rustix",
  "thiserror 2.0.21",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -4822,7 +4822,7 @@ dependencies = [
  "num-bigint",
  "num-traits",
  "thiserror 2.0.21",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -4836,7 +4836,7 @@ dependencies = [
  "memchr",
  "num-bigint",
  "num-prime",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -4847,7 +4847,7 @@ checksum = "3707faa61e07d25f57785575fdf5abe89e5d8fb5f798888312a16082e5819cb0"
 dependencies = [
  "clap",
  "fluent",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -4859,7 +4859,7 @@ dependencies = [
  "clap",
  "fluent",
  "thiserror 2.0.21",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -4871,7 +4871,7 @@ dependencies = [
  "clap",
  "fluent",
  "unicode-width 0.2.3",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -4884,7 +4884,7 @@ dependencies = [
  "fluent",
  "memchr",
  "thiserror 2.0.21",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -4896,7 +4896,7 @@ dependencies = [
  "clap",
  "fluent",
  "hostname",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -4909,7 +4909,7 @@ dependencies = [
  "fluent",
  "memchr",
  "thiserror 2.0.21",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -4920,7 +4920,7 @@ checksum = "e2656239970f117ac32fc998f4a35550c8828b03e616d990d0048ea16f010932"
 dependencies = [
  "clap",
  "fluent",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -4933,7 +4933,7 @@ dependencies = [
  "fluent",
  "rustix",
  "thiserror 2.0.21",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -4951,7 +4951,7 @@ dependencies = [
  "rustc-hash",
  "terminal_size",
  "thiserror 2.0.21",
- "uucore",
+ "uucore 0.13.0",
  "uutils_term_grid",
 ]
 
@@ -4964,7 +4964,7 @@ dependencies = [
  "clap",
  "fluent",
  "uu_checksum_common",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -4975,7 +4975,7 @@ checksum = "86c89e25220c5f75e3166b174dc25f644e3102339b9b8cb75d01c1bc92b54730"
 dependencies = [
  "clap",
  "fluent",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -4989,7 +4989,7 @@ dependencies = [
  "rand 0.10.5",
  "tempfile",
  "thiserror 2.0.21",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5001,7 +5001,7 @@ dependencies = [
  "clap",
  "crossterm",
  "fluent",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5017,7 +5017,7 @@ dependencies = [
  "rustc-hash",
  "rustix",
  "thiserror 2.0.21",
- "uucore",
+ "uucore 0.13.0",
  "windows-sys 0.61.2",
 ]
 
@@ -5031,7 +5031,7 @@ dependencies = [
  "fluent",
  "itoa",
  "regex",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5044,7 +5044,7 @@ dependencies = [
  "fluent",
  "libc",
  "rustix",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5057,7 +5057,7 @@ dependencies = [
  "fluent",
  "memchr",
  "thiserror 2.0.21",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5071,7 +5071,7 @@ dependencies = [
  "half",
  "libc",
  "rustix",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5082,7 +5082,7 @@ checksum = "5e1bf4d76f0e78b702cdfc3ee77afedf51fc4c1bfc43fa4b322ceffee4537d2d"
 dependencies = [
  "clap",
  "fluent",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5097,7 +5097,7 @@ dependencies = [
  "memchr",
  "regex",
  "thiserror 2.0.21",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5108,7 +5108,7 @@ checksum = "f7d1f73cfc1c815c79939ce2adc8bdfc942207684e03c25f511b7b5f5b978cd8"
 dependencies = [
  "clap",
  "fluent",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5119,7 +5119,7 @@ checksum = "aba3813191301db3d4c3b42d5a81c23aa29cb3ac02b0ed2b254c0b1a2cb8fd06"
 dependencies = [
  "clap",
  "fluent",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5133,7 +5133,7 @@ dependencies = [
  "regex",
  "rustc-hash",
  "thiserror 2.0.21",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5144,7 +5144,7 @@ checksum = "8227d548ba4ac8c3b766dc7e41e6c3149ed7e38b2104daa5839c87ac1901ede9"
 dependencies = [
  "clap",
  "fluent",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5155,7 +5155,7 @@ checksum = "f51dc871d1a4aafc13bb52907544002f3127372d29417f53be7a2aa53b44f46a"
 dependencies = [
  "clap",
  "fluent",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5166,7 +5166,7 @@ checksum = "08c901cf75b6a339855c46db35b4466e84ee176090bdd67eaa8298079555cb44"
 dependencies = [
  "clap",
  "fluent",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5180,7 +5180,7 @@ dependencies = [
  "indicatif",
  "libc",
  "thiserror 2.0.21",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5192,7 +5192,7 @@ dependencies = [
  "clap",
  "fluent",
  "libc",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5207,7 +5207,7 @@ dependencies = [
  "num-bigint",
  "num-traits",
  "thiserror 2.0.21",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5219,7 +5219,7 @@ dependencies = [
  "clap",
  "fluent",
  "uu_checksum_common",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5231,7 +5231,7 @@ dependencies = [
  "clap",
  "fluent",
  "uu_checksum_common",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5243,7 +5243,7 @@ dependencies = [
  "clap",
  "fluent",
  "uu_checksum_common",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5255,7 +5255,7 @@ dependencies = [
  "clap",
  "fluent",
  "uu_checksum_common",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5267,7 +5267,7 @@ dependencies = [
  "clap",
  "fluent",
  "uu_checksum_common",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5280,7 +5280,7 @@ dependencies = [
  "fluent",
  "libc",
  "rand 0.10.5",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5296,7 +5296,7 @@ dependencies = [
  "rand_chacha 0.10.0",
  "rustc-hash",
  "sha3",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5307,7 +5307,7 @@ checksum = "ee55e1ae396cc2064c17f4402f6bb3396244d14fa813eec2411edffb3b7777c5"
 dependencies = [
  "clap",
  "fluent",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5331,7 +5331,7 @@ dependencies = [
  "self_cell",
  "tempfile",
  "thiserror 2.0.21",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5346,7 +5346,7 @@ dependencies = [
  "rustix",
  "tempfile",
  "thiserror 2.0.21",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5358,7 +5358,7 @@ dependencies = [
  "clap",
  "fluent",
  "rustix",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5370,7 +5370,7 @@ dependencies = [
  "clap",
  "fluent",
  "rustix",
- "uucore",
+ "uucore 0.13.0",
  "windows-sys 0.61.2",
 ]
 
@@ -5388,7 +5388,7 @@ dependencies = [
  "regex",
  "tempfile",
  "thiserror 2.0.21",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5403,7 +5403,7 @@ dependencies = [
  "memchr",
  "notify",
  "rustix",
- "uucore",
+ "uucore 0.13.0",
  "windows-sys 0.61.2",
 ]
 
@@ -5416,7 +5416,7 @@ dependencies = [
  "clap",
  "fluent",
  "rustix",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5430,7 +5430,7 @@ dependencies = [
  "libc",
  "rustix",
  "thiserror 2.0.21",
- "uucore",
+ "uucore 0.13.0",
  "windows-sys 0.61.2",
 ]
 
@@ -5448,7 +5448,7 @@ dependencies = [
  "parse_datetime",
  "rustix",
  "thiserror 2.0.21",
- "uucore",
+ "uucore 0.13.0",
  "windows-sys 0.61.2",
 ]
 
@@ -5463,7 +5463,7 @@ dependencies = [
  "fluent",
  "memchr",
  "nom 8.0.0",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5474,7 +5474,7 @@ checksum = "9c997de9dd7fc9a012cd45361a7bd2f916467845971ab166f0e0ee12ec02129d"
 dependencies = [
  "clap",
  "fluent",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5485,7 +5485,7 @@ checksum = "63607a02368ea1f94fb1b340b9705330ffb66a96244560e94828dccbb145398a"
 dependencies = [
  "clap",
  "fluent",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5501,7 +5501,7 @@ dependencies = [
  "rustc-hash",
  "rustix",
  "thiserror 2.0.21",
- "uucore",
+ "uucore 0.13.0",
  "windows-sys 0.61.2",
 ]
 
@@ -5514,7 +5514,7 @@ dependencies = [
  "clap",
  "fluent",
  "platform-info",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5527,7 +5527,7 @@ dependencies = [
  "fluent",
  "rustix",
  "thiserror 2.0.21",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5538,7 +5538,7 @@ checksum = "98d1dfbf81621947ce7293e3d6820e702f13785f9b09dac69d1c5bdd6d068acb"
 dependencies = [
  "clap",
  "fluent",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5549,7 +5549,7 @@ checksum = "bf68240de01a657f03fc85fcf5e0981acc0c70bedeebce025eb03f43e4e53afb"
 dependencies = [
  "clap",
  "fluent",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5560,7 +5560,7 @@ checksum = "ca84432be6d0201af9705bcfed249030ea338814291f86abe70fc48cc5b437c9"
 dependencies = [
  "clap",
  "uu_ls",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5576,7 +5576,7 @@ dependencies = [
  "rustix",
  "thiserror 2.0.21",
  "unicode-width 0.2.3",
- "uucore",
+ "uucore 0.13.0",
 ]
 
 [[package]]
@@ -5588,7 +5588,7 @@ dependencies = [
  "clap",
  "fluent",
  "rustix",
- "uucore",
+ "uucore 0.13.0",
  "windows-sys 0.61.2",
 ]
 
@@ -5602,7 +5602,32 @@ dependencies = [
  "fluent",
  "itertools 0.15.0",
  "rustix",
- "uucore",
+ "uucore 0.13.0",
+]
+
+[[package]]
+name = "uucore"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f24a5910ebbf2c0baf486a9125705f8e026a8f7741a3ea8cf5eca3c9257c9bdf"
+dependencies = [
+ "bigdecimal",
+ "clap",
+ "fluent",
+ "fluent-syntax",
+ "icu_locale",
+ "itertools 0.15.0",
+ "nix 0.31.4",
+ "num-traits",
+ "os_display",
+ "rustc-hash",
+ "thiserror 2.0.21",
+ "unic-langid",
+ "unicode-width 0.2.3",
+ "unit-prefix",
+ "uucore_procs 0.12.0",
+ "wild",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5655,12 +5680,22 @@ dependencies = [
  "unic-langid",
  "unicode-width 0.2.3",
  "unit-prefix",
- "uucore_procs",
+ "uucore_procs 0.13.0",
  "walkdir 2.5.1",
  "wild",
  "windows-sys 0.61.2",
  "xattr",
  "z85",
+]
+
+[[package]]
+name = "uucore_procs"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "50aa1f3bba55168888ae6f1f2714ce58897d8020d742d21f474f01e86468fedd"
+dependencies = [
+ "proc-macro2",
+ "quote",
 ]
 
 [[package]]
