@@ -79,11 +79,7 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for HistoryCommand {
         let stdout = context.stdout();
         let stderr = context.stderr();
 
-        if let Some(history) = context.shell.history_mut() {
-            self.execute_with_history(history, &config, stdout, stderr)
-        } else {
-            Err(brush_core::ErrorKind::HistoryNotEnabled.into())
-        }
+        self.execute_with_shell(context.shell, &config, stdout, stderr)
     }
 }
 
@@ -91,13 +87,17 @@ impl HistoryCommand {
     #[expect(clippy::cast_possible_wrap)]
     #[expect(clippy::cast_possible_truncation)]
     #[expect(clippy::cast_sign_loss)]
-    fn execute_with_history(
+    fn execute_with_shell(
         &self,
-        history: &mut history::History,
+        shell: &mut brush_core::Shell<impl brush_core::ShellExtensions>,
         config: &HistoryConfig,
         stdout: impl Write,
         mut stderr: impl Write,
     ) -> Result<ExecutionResult, brush_core::Error> {
+        let Some(history) = shell.history_mut() else {
+            return Err(brush_core::ErrorKind::HistoryNotEnabled.into());
+        };
+
         if self.clear_history {
             history.clear()?;
         }
@@ -131,7 +131,7 @@ impl HistoryCommand {
 
         if self.append_session_to_file {
             if let Some(file_path) = self.history_file_path(config) {
-                history.flush(
+                shell.write_history_to_file(
                     file_path,
                     true,                         /* append? */
                     true,                         /* unsaved items only */
@@ -152,7 +152,7 @@ impl HistoryCommand {
 
         if self.write_session_to_file {
             if let Some(file_path) = self.history_file_path(config) {
-                history.flush(
+                shell.write_history_to_file(
                     file_path,
                     false,                        /* append? */
                     false,                        /* unsaved items only? */
