@@ -41,9 +41,13 @@ impl Launch {
         Self {
             how,
             program: request.program,
-            argv0: request.argv0,
-            args: request.args,
-            env: request.env,
+            argv0: unicode(request.argv0),
+            args: request.args.into_iter().map(unicode).collect(),
+            env: request
+                .env
+                .into_iter()
+                .map(|(name, value)| (unicode(name), unicode(value)))
+                .collect(),
             working_dir: request.working_dir,
             fds: sorted_fds(&request.open_files),
             process_group: request.process_group,
@@ -58,6 +62,10 @@ impl Launch {
             .map(|(_, value)| value.as_str())
             .collect()
     }
+}
+
+fn unicode(value: std::ffi::OsString) -> String {
+    value.into_string().unwrap()
 }
 
 fn sorted_fds(open_files: &OpenFiles) -> Vec<ShellFd> {

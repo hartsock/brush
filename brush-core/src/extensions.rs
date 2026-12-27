@@ -1,5 +1,9 @@
 //! Definition of shell behavior traits and defaults.
 
+use crate::filter::{
+    CmdExecFilter, FileOpenFilter, NoOpCmdExecFilter, NoOpFileOpenFilter, NoOpSourceFilter,
+    SourceFilter,
+};
 use crate::{
     Shell, error, extensions,
     processes::{ChildProcess, LaunchRequest},
@@ -16,6 +20,12 @@ pub trait ShellExtensions: Clone + Default + Send + Sync + 'static {
     type ProcessLauncher: ProcessLauncher;
     /// Type of the task spawner implementation.
     type TaskSpawner: TaskSpawner;
+    /// Type of the command execution filter.
+    type CmdExecFilter: CmdExecFilter;
+    /// Type of the source filter.
+    type SourceFilter: SourceFilter;
+    /// Type of the file-open filter.
+    type FileOpenFilter: FileOpenFilter;
 }
 
 /// Shell extensions implementation constructed from component types.
@@ -24,16 +34,73 @@ pub struct ShellExtensionsImpl<
     EF: ErrorFormatter = DefaultErrorFormatter,
     PL: ProcessLauncher = DefaultProcessLauncher,
     TS: TaskSpawner = DefaultTaskSpawner,
+    CF: CmdExecFilter = NoOpCmdExecFilter,
+    SF: SourceFilter = NoOpSourceFilter,
+    FF: FileOpenFilter = NoOpFileOpenFilter,
 > {
-    _marker: std::marker::PhantomData<(EF, PL, TS)>,
+    error_formatter: EF,
+    process_launcher: PL,
+    task_spawner: TS,
+    cmd_exec_filter: CF,
+    source_filter: SF,
+    file_open_filter: FF,
 }
 
-impl<EF: ErrorFormatter, PL: ProcessLauncher, TS: TaskSpawner> ShellExtensions
-    for ShellExtensionsImpl<EF, PL, TS>
+impl<
+    EF: ErrorFormatter,
+    PL: ProcessLauncher,
+    TS: TaskSpawner,
+    CF: CmdExecFilter,
+    SF: SourceFilter,
+    FF: FileOpenFilter,
+> ShellExtensions for ShellExtensionsImpl<EF, PL, TS, CF, SF, FF>
 {
     type ErrorFormatter = EF;
     type ProcessLauncher = PL;
     type TaskSpawner = TS;
+    type CmdExecFilter = CF;
+    type SourceFilter = SF;
+    type FileOpenFilter = FF;
+}
+
+impl<
+    EF: ErrorFormatter,
+    PL: ProcessLauncher,
+    TS: TaskSpawner,
+    CF: CmdExecFilter,
+    SF: SourceFilter,
+    FF: FileOpenFilter,
+> ShellExtensionsImpl<EF, PL, TS, CF, SF, FF>
+{
+    /// Returns a reference to the error formatter.
+    pub const fn error_formatter(&self) -> &EF {
+        &self.error_formatter
+    }
+
+    /// Returns a reference to the process launcher.
+    pub const fn process_launcher(&self) -> &PL {
+        &self.process_launcher
+    }
+
+    /// Returns a reference to the task spawner.
+    pub const fn task_spawner(&self) -> &TS {
+        &self.task_spawner
+    }
+
+    /// Returns a reference to the command execution filter.
+    pub const fn cmd_exec_filter(&self) -> &CF {
+        &self.cmd_exec_filter
+    }
+
+    /// Returns a reference to the source filter.
+    pub const fn source_filter(&self) -> &SF {
+        &self.source_filter
+    }
+
+    /// Returns a reference to the file-open filter.
+    pub const fn file_open_filter(&self) -> &FF {
+        &self.file_open_filter
+    }
 }
 
 /// Default shell extensions implementation.
@@ -198,12 +265,3 @@ impl TaskSpawner for DefaultTaskSpawner {
         sys::tasks::spawn_blocking(future)
     }
 }
-
-/// Trait for placeholder behavior (stub for future extension).
-pub trait PlaceholderBehavior: Clone + Default + Send + Sync + 'static {}
-
-/// Default placeholder implementation.
-#[derive(Clone, Default)]
-pub struct DefaultPlaceholder;
-
-impl PlaceholderBehavior for DefaultPlaceholder {}

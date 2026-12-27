@@ -20,8 +20,14 @@ shell itself. The workspace is therefore split into two tiers.
 runtime, a bash-compatible parser, or a set of builtins without taking on brush's interactive front
 end. Their dependency sets are deliberately narrow for the same reason.
 
-These crates inherit `rust-version` from `[workspace.package]` in the root `Cargo.toml`. That value
-is the project's MSRV, and it is the one the rules below are mostly about.
+These crates inherit `rust-version` from `[workspace.package]` in the root `Cargo.toml`, with one
+exception. Bundled coreutils requires Rust 1.89 because uutils 0.13 requires that compiler.
+The parser, runtime and shell builtins stay at Rust 1.88. CI checks all coreutils features
+on Linux at the separate minimum with the following command.
+
+```bash
+cargo +1.89.0 check --locked --all-targets --all-features -p brush-ocap-coreutils-builtins
+```
 
 `xtask` and `brush-test-harness` inherit the same value. Neither is published, but `cargo xtask` is
 how CI runs the MSRV check, so `xtask` has to compile with the MSRV toolchain. That is why `xtask`
@@ -104,3 +110,5 @@ This split recognizes that `brush` serves two different audiences. A project emb
 wants a stable, predictable compiler requirement and gets one. A person building the shell wants a
 current line editor and working terminal integration, and that has a cost the embedding audience
 should not have to pay.
+
+Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 19:51 EST | Date: 2026-12-25

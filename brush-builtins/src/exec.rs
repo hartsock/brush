@@ -3,6 +3,8 @@ use std::borrow::Cow;
 use brush_core::{
     ErrorKind, ExecutionExitCode, ExecutionResult, builtins, commands,
     extensions::ProcessLauncher as _,
+    filter::{CmdExecFilter as _, ExternalCmdParams, PreFilterResult},
+    results::ExecutionWaitResult,
 };
 
 /// Exec the provided command.
@@ -69,13 +71,18 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for ExecCommand {
             argv0 = Cow::Owned(std::format!("-{argv0}"));
         }
 
-        // Resolve the program as running it as a command would.
+        // `exec` replaces this process image outright, so it never reaches
+        // `commands::execute_external_command` and is not covered by the filtering applied
+        // there. Run the same `pre_external_cmd` filter here, before the launcher replaces the process.
+        //
+        // The program is resolved first, as running it as a command would, so the filter is
+        // shown the executable that will actually run.
         let Some(program) = context.shell.resolve_external_command(&self.args[0]) else {
             return Ok(ExecutionExitCode::NotFound.into());
         };
 
-        let request = commands::compose_launch_request(
-            &context,
+        let ext_cmd = commands::compose_external_command(
+            context.shell,
             &program,
             argv0.as_str(),
             &self.args[1..],
@@ -85,8 +92,48 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for ExecCommand {
                 commands::ProgramEnvironment::Exported
             },
         );
+        let filter_params =
+            ExternalCmdParams::with_original_command(context.shell, &self.args[0], ext_cmd);
+        let ext_cmd = match context
+            .shell
+            .cmd_exec_filter()
+            .pre_external_cmd(filter_params)
+            .await
+        {
+            PreFilterResult::Continue(params) => {
+                context
+                    .shell
+                    .cmd_exec_filter()
+                    .authorize_external_cmd(&params)
+                    .await?;
+                params.command
+            }
+            // A filter short-circuited. A denial is the `Err` case and is the point of this
+            // hook; an `Ok` spawn result is unusual here but is honored rather than dropped.
+            PreFilterResult::Return(output) => {
+                let spawn_result = output?;
+                return match spawn_result.wait().await? {
+                    ExecutionWaitResult::Completed(result) => Ok(result),
+                    ExecutionWaitResult::Stopped(_) => brush_core::error::unimp(
+                        "filter returned a stopped process from the exec builtin",
+                    ),
+                };
+            }
+            // `PreFilterResult` is `#[non_exhaustive]`. This site is about to replace the
+            // process image, so an unrecognized decision must fail closed and loudly rather
+            // than be guessed at as "continue".
+            _ => {
+                return brush_core::error::unimp(
+                    "unrecognized pre_external_cmd filter result at the exec builtin; \
+                     refusing to replace the process image",
+                );
+            }
+        };
 
-        let exec_error = context.shell.process_launcher().exec(request);
+        let setup = context.shell.cmd_exec_filter().spawn_setup(&ext_cmd);
+        let request = commands::compose_filtered_launch_request(&context, &ext_cmd)?;
+        let launcher = context.shell.process_launcher();
+        let exec_error = brush_core::filter::with_spawn_setup(setup, || launcher.exec(request))?;
 
         if exec_error.kind() == std::io::ErrorKind::NotFound {
             Ok(ExecutionExitCode::NotFound.into())
@@ -95,3 +142,5 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for ExecCommand {
         }
     }
 }
+
+// Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 22:38 EST | Date: 2026-12-25

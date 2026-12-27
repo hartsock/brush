@@ -1,7 +1,9 @@
 use nu_ansi_term::Style;
 use reedline::MenuBuilder;
 
-use super::{completer, edit_mode, highlighter, history, validator};
+use super::{
+    completer, completion_menu::CompletionMenu, edit_mode, highlighter, history, validator,
+};
 use crate::{InputBackend, ReadResult, ShellError, input_backend::InteractivePrompt, refs};
 
 /// Represents an interactive shell capable of taking commands from standard input
@@ -72,7 +74,7 @@ impl ReedlineInputBackend {
         // horizontal space in the terminal to fit that many columns, given
         // the actual text to be displayed, it will get effectively dereased
         // anyhow.
-        let completion_menu = Box::new(
+        let completion_menu = Box::new(CompletionMenu(
             reedline::ColumnarMenu::default()
                 .with_name(COMPLETION_MENU_NAME)
                 .with_marker("")
@@ -85,7 +87,7 @@ impl ReedlineInputBackend {
                 .with_match_text_style(completion_menu_match_text_style())
                 .with_selected_text_style(completion_menu_selected_text_style())
                 .with_selected_match_text_style(completion_menu_selected_match_text_style()),
-        );
+        ));
 
         // Set up default history-based hinter.
         let mut hinter = reedline::DefaultHinter::default();

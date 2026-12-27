@@ -11,3 +11,19 @@ pub fn try_iter_open_fds() -> impl Iterator<Item = (ShellFd, openfiles::OpenFile
 pub fn try_get_file_for_open_fd(_fd: ShellFd) -> Option<openfiles::OpenFile> {
     None
 }
+
+/// A descriptor delegated to one child. There are none on this platform.
+#[derive(Clone, Debug)]
+pub struct DelegatedFd(std::convert::Infallible);
+
+impl DelegatedFd {
+    /// Returns the descriptor number requested in the child.
+    pub const fn target(&self) -> ShellFd {
+        match self.0 {}
+    }
+
+    /// Returns the source as a file for the child to have open.
+    pub(crate) const fn open_file(&self) -> openfiles::OpenFile {
+        match self.0 {}
+    }
+}

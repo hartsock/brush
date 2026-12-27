@@ -1,6 +1,6 @@
 //! File descriptor utilities.
 
-use std::os::fd::RawFd;
+use std::os::fd::{AsFd as _, BorrowedFd, OwnedFd, RawFd};
 
 use crate::{ShellFd, error, openfiles};
 
@@ -84,4 +84,52 @@ unsafe fn open_file_by_fd(fd: RawFd) -> Result<openfiles::OpenFile, error::Error
     let borrowed_fd = unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) };
     let owned_fd = borrowed_fd.try_clone_to_owned()?;
     Ok(std::fs::File::from(owned_fd).into())
+}
+
+/// An explicitly owned descriptor capability delegated to one Unix child.
+///
+/// This does not open a path or expose an ambient descriptor: the caller must
+/// already own the source. Standard streams retain the shell's redirections.
+#[derive(Clone, Debug)]
+pub struct DelegatedFd {
+    target: ShellFd,
+    source: std::sync::Arc<std::fs::File>,
+}
+
+impl DelegatedFd {
+    /// Owns a source descriptor for delegation to a child descriptor above stderr.
+    pub fn new(target: ShellFd, source: OwnedFd) -> Result<Self, error::Error> {
+        if target <= openfiles::OpenFiles::STDERR_FD || target == ShellFd::MAX {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "delegated descriptor target must be above stderr and below the mapping sentinel",
+            )
+            .into());
+        }
+        // OwnedFd by itself does not imply CLOEXEC (for example, dup() clears
+        // it). Its safe clone operation atomically creates a CLOEXEC descriptor;
+        // close the original before returning so unrelated spawns cannot inherit
+        // an ambient source retained by this capability.
+        let private_source = source.try_clone()?;
+        drop(source);
+        Ok(Self {
+            target,
+            source: std::sync::Arc::new(private_source.into()),
+        })
+    }
+
+    /// Returns the descriptor number requested in the child.
+    pub const fn target(&self) -> ShellFd {
+        self.target
+    }
+
+    /// Borrows the owned source capability for final policy inspection.
+    pub fn source(&self) -> BorrowedFd<'_> {
+        self.source.as_fd()
+    }
+
+    /// Returns the source as a file for the child to have open.
+    pub(crate) fn open_file(&self) -> openfiles::OpenFile {
+        openfiles::OpenFile::File(self.source.clone())
+    }
 }

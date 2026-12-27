@@ -1,8 +1,11 @@
 //! Process management utilities
 
-use std::process::Stdio;
-
-use futures::FutureExt as _;
+use std::{
+    future::poll_fn,
+    pin::pin,
+    process::Stdio,
+    sync::{Arc, Mutex, PoisonError},
+};
 
 use crate::{
     ExecutionResult, ShellFd,
@@ -29,14 +32,52 @@ pub(crate) fn spawn(command: LaunchRequest) -> std::io::Result<ChildProcess> {
     // See `CreateOptions::kill_external_commands_on_drop` (false for ordinary shells).
     let kill_on_drop = command.kill_on_drop;
 
-    let mut command = tokio::process::Command::from(compose_std_command(command)?);
+    let start_suspended = command.start_suspended;
+
+    #[cfg(target_os = "macos")]
+    let command = {
+        let argv0 = start_suspended.then(|| command.argv0.clone());
+        let mut command = compose_std_command(command)?;
+        // This has to come last, after everything else that the process does first.
+        if let Some(argv0) = argv0 {
+            crate::sys::unix::suspended_start::start_suspended(&mut command, &argv0)?;
+        }
+        command
+    };
+    #[cfg(not(target_os = "macos"))]
+    let command = {
+        if start_suspended {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "processes can't be started suspended on this platform",
+            ));
+        }
+        compose_std_command(command)?
+    };
+
+    let mut command = tokio::process::Command::from(command);
     command.kill_on_drop(kill_on_drop);
-    let child = command.spawn()?;
+    #[cfg_attr(
+        not(target_os = "macos"),
+        expect(unused_mut, reason = "only killed there")
+    )]
+    let mut child = command.spawn()?;
 
     #[expect(clippy::cast_possible_wrap)]
     let pid = child.id().map(|id| id as ProcessId);
     if pid.is_none() {
         tracing::warn!("could not retrieve pid for child process");
+    }
+
+    #[cfg(target_os = "macos")]
+    if start_suspended {
+        let confirmed = pid
+            .ok_or_else(|| std::io::Error::other("no process ID"))
+            .and_then(crate::sys::unix::suspended_start::confirm_suspended);
+        if let Err(error) = confirmed {
+            child.start_kill()?;
+            return Err(error);
+        }
     }
 
     let pgid = match process_group {
@@ -45,10 +86,33 @@ pub(crate) fn spawn(command: LaunchRequest) -> std::io::Result<ChildProcess> {
         ProcessGroup::New { .. } | ProcessGroup::NewSession => pid,
     };
 
-    let exited = child
-        .wait_with_output()
-        .map(|output| output.map(ExecutionResult::from));
-    Ok(ChildProcess::from_future(exited).native_child(pid, pgid))
+    // The child is shared by the future that waits for it and the means to kill it, so
+    // that it can be killed without having to know that its ID is still its own. Neither
+    // holds the lock for longer than a poll; `wait` may be started over at any time.
+    let waited = Arc::new(Mutex::new(child));
+    let killed = waited.clone();
+    let exited = async move {
+        let status = poll_fn(|cx| {
+            let mut child = waited.lock().unwrap_or_else(PoisonError::into_inner);
+            let status = pin!(child.wait()).poll(cx);
+            drop(child);
+            status
+        })
+        .await?;
+        Ok(ExecutionResult::from(status))
+    };
+    let start_kill = move || {
+        killed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .start_kill()
+    };
+    let child = ChildProcess::from_future(exited).native_child(pid, pgid, start_kill);
+    Ok(if start_suspended {
+        child.started_suspended()
+    } else {
+        child
+    })
 }
 
 /// Replaces the current process with a new one. Returns only if that fails, with
@@ -65,7 +129,9 @@ pub(crate) fn exec(command: LaunchRequest) -> std::io::Error {
 }
 
 /// Composes the `std::process::Command` that starts a process.
-fn compose_std_command(command: LaunchRequest) -> std::io::Result<std::process::Command> {
+pub(crate) fn compose_std_command(
+    command: LaunchRequest,
+) -> std::io::Result<std::process::Command> {
     let mut cmd = std::process::Command::new(command.program);
 
     // Override argv[0].

@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# PIPELINE PARITY with .github/workflows/ci.yaml. Check packages touched by
+# this push plus their dependents. CI covers MSRVs, the OS and feature matrix,
+# browser clock support, compatibility, e2e, schemas, coverage and unused dependencies.
+# .github/workflows/hooks.yaml owns the repository hygiene and audit jobs.
+set -euo pipefail
+head=$(git rev-parse HEAD)
+changes=
+while read -r ref tip _ base; do
+    [[ $ref == refs/tags/* || $tip =~ ^0+$ ]] && continue
+    if [[ $tip != "$head" ]]; then
+        echo "Check out the branch to be pushed first." >&2
+        exit 1
+    fi
+    if [[ $base =~ ^0+$ ]]; then
+        base=$(git merge-base "$tip" refs/remotes/origin/feat/ocap-static-filters)
+    fi
+    paths=$(git diff --name-only "$base" "$tip" -- '*.rs' '*Cargo.toml' Cargo.lock '.cargo/*' rust-toolchain.toml)
+    if [[ -n $paths ]]; then
+        changes+="$paths"$'\n'
+    fi
+done
+[[ -n $changes ]] || exit 0
+git diff --quiet HEAD -- || { echo "Commit local changes before pushing." >&2; exit 1; }
+# Resolve renamed dependencies by package name. Root changes affect all members.
+packages=$(cargo metadata --no-deps --locked --format-version=1 |
+    jq -r --arg paths "$changes" '
+    .workspace_root as $root | .packages as $all |
+    def dependents:
+        . as $prior |
+        (. + [$all[] | select(any(.dependencies[]; .name as $name |
+            $prior | index($name) != null)) | .name] | unique) |
+        if . == $prior then . else dependents end;
+    ($paths | split("\n") | map(select(length > 0))) as $changed |
+    if any($changed[]; (contains("/") | not) or startswith(".cargo/")) then
+        $all[].name
+    else
+        [$all[] | (.manifest_path | ltrimstr($root + "/") | rtrimstr("Cargo.toml")) as $dir |
+            select(any($changed[]; startswith($dir))) | .name] | unique | dependents | .[]
+    end')
+scope=()
+while read -r package; do
+    [[ -n "$package" ]] && scope+=(-p "$package")
+done <<< "$packages"
+# A removed package or a standalone target has no member to select.
+cargo fmt --all -- --check
+if [[ -z $packages ]]; then scope=(--workspace); fi
+cargo clippy --locked "${scope[@]}" --all-targets -- -D warnings
+# Match the CI runner's discovery. Asking Cargo for --bins explicitly
+# would opt the test=false libFuzzer entry points back into unit tests.
+cargo nextest run --locked "${scope[@]}" -E 'kind(lib) or kind(bin)' --no-tests=pass
+if grep -qx brush-ocap-core <<< "$packages"; then
+    cargo test --locked -p brush-ocap-core --test spawn_setup --test spawn_registration --test filter_execution_contracts
+    cargo test --locked -p brush-ocap-core --features serde --lib history::tests
+fi
+if grep -qx brush-ocap-builtins <<< "$packages"; then
+    cargo test --locked -p brush-ocap-builtins --test exec_filter_tests --test terminating_filter_tests
+fi
+if grep -qx brush-shell <<< "$packages"; then
+    cargo test --locked -p brush-shell --test brush-interactive-tests --test pty_startup_tests --test reedline_interactive_tests
+fi
+
+# Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 22:38 EST | Date: 2026-12-25

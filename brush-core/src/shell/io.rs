@@ -33,14 +33,17 @@ impl<SE: extensions::ShellExtensions> crate::Shell<SE> {
         &mut self,
         params: &crate::interp::ExecutionParameters,
         command: S,
-    ) {
+    ) -> Result<(), crate::error::Error> {
         // Expand the PS4 prompt variable to get our prefix; any error it reports goes to the
-        // command's stderr, as in bash.
-        let mut prefix = self
-            .as_mut()
-            .expand_prompt_var("PS4", "", params)
-            .await
-            .unwrap_or_default();
+        // command's stderr, as in bash. Also as in bash, the commands it runs aren't traced:
+        // tracing them would expand PS4 again, without end.
+        self.options.print_commands_and_arguments = false;
+        let expanded = self.as_mut().expand_prompt_var("PS4", "", params).await;
+        self.options.print_commands_and_arguments = true;
+        let mut prefix = match expanded {
+            Err(error) if error.is_terminating() => return Err(error),
+            expanded => expanded.unwrap_or_default(),
+        };
 
         // Add additional depth-based prefixes using the first character of PS4.
         let additional_depth = self.call_stack.script_source_depth() + self.depth;
@@ -68,6 +71,8 @@ impl<SE: extensions::ShellExtensions> crate::Shell<SE> {
         if let Some(mut trace_file) = trace_file {
             let _ = writeln!(trace_file, "{prefix}{}", command.as_ref());
         }
+
+        Ok(())
     }
 
     /// Displays the given error to the user, using the shell's error display mechanisms.
@@ -94,13 +99,18 @@ impl<SE: extensions::ShellExtensions> crate::Shell<SE> {
     /// standard error `stderr` returns, if it's open, and its exit code is the
     /// status. Whatever else the result would do to a shell (exit it, return
     /// from a function, break a loop) ends the subshell alone.
+    ///
+    /// The one exception is a terminating error (see
+    /// [`error::Error::into_terminating`]), which is returned as it is: a policy
+    /// that stops the run must stop the shell around the subshell too.
     pub(crate) fn end_subshell<W: std::io::Write>(
         &self,
         result: Result<crate::ExecutionResult, error::Error>,
         stderr: impl FnOnce() -> Option<W>,
-    ) -> crate::ExecutionResult {
+    ) -> Result<crate::ExecutionResult, error::Error> {
         let exit_code = match result {
             Ok(result) => result.exit_code,
+            Err(error) if error.is_terminating() => return Err(error),
             Err(error) => {
                 if let Some(mut stderr) = stderr() {
                     let _ = self.display_error(&mut stderr, &error);
@@ -108,6 +118,6 @@ impl<SE: extensions::ShellExtensions> crate::Shell<SE> {
                 crate::ExecutionExitCode::from(&error)
             }
         };
-        crate::ExecutionResult::from(exit_code)
+        Ok(crate::ExecutionResult::from(exit_code))
     }
 }

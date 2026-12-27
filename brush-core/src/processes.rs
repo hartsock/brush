@@ -1,6 +1,6 @@
 //! Process management
 
-use std::{path::PathBuf, sync::PoisonError};
+use std::{ffi::OsString, path::PathBuf, sync::PoisonError};
 
 use futures::FutureExt;
 
@@ -10,6 +10,9 @@ use crate::{ExecutionResult, error, openfiles::OpenFiles, sys};
 pub(crate) type WaitableChildProcess = std::pin::Pin<
     Box<dyn futures::Future<Output = Result<ExecutionResult, std::io::Error>> + Send>,
 >;
+
+/// Asks for a child process to be killed, without waiting for it to exit.
+type StartKill = Box<dyn FnMut() -> std::io::Result<()> + Send + Sync>;
 
 /// Tracks a child process being awaited.
 pub struct ChildProcess {
@@ -21,6 +24,10 @@ pub struct ChildProcess {
     pid: Option<sys::process::ProcessId>,
     /// If available, the process group ID of the child.
     pgid: Option<sys::process::ProcessId>,
+    /// How to kill the child, if it's a native process of the shell's.
+    start_kill: Option<StartKill>,
+    /// Whether the child was started suspended, and not continued yet.
+    suspended: bool,
 }
 
 impl ChildProcess {
@@ -37,6 +44,8 @@ impl ChildProcess {
             exec_future: std::sync::Mutex::new(Box::pin(future)),
             pid: None,
             pgid: None,
+            start_kill: None,
+            suspended: false,
         }
     }
 
@@ -47,16 +56,44 @@ impl ChildProcess {
     ///
     /// * `pid` - The process ID, if known.
     /// * `pgid` - The process group ID, if the process has one.
+    /// * `start_kill` - Asks for the process to be killed, unless it was already waited for.
     #[allow(dead_code, reason = "unused on platforms that can't start processes")]
     #[must_use]
-    pub(crate) const fn native_child(
+    pub(crate) fn native_child(
         mut self,
         pid: Option<sys::process::ProcessId>,
         pgid: Option<sys::process::ProcessId>,
+        start_kill: impl FnMut() -> std::io::Result<()> + Send + Sync + 'static,
     ) -> Self {
         self.pid = pid;
         self.pgid = pgid;
+        self.start_kill = Some(Box::new(start_kill));
         self
+    }
+
+    /// Marks the process as having been started suspended.
+    #[allow(dead_code, reason = "only some platforms can do this")]
+    #[must_use]
+    pub(crate) const fn started_suspended(mut self) -> Self {
+        self.suspended = true;
+        self
+    }
+
+    /// Returns whether the process was started suspended, and not continued yet.
+    pub(crate) const fn is_suspended(&self) -> bool {
+        self.suspended
+    }
+
+    /// Continues the process, if it was started suspended.
+    pub(crate) fn continue_if_suspended(&mut self) -> Result<(), error::Error> {
+        if self.suspended
+            && let Some(pid) = self.pid
+        {
+            // The ID is still the process's own, as it wasn't waited for yet.
+            sys::signal::continue_process(pid)?;
+        }
+        self.suspended = false;
+        Ok(())
     }
 
     /// Returns the process's ID, if it's a native process of the shell's.
@@ -67,6 +104,35 @@ impl ChildProcess {
     /// Returns the process's group ID.
     pub const fn pgid(&self) -> Option<sys::process::ProcessId> {
         self.pgid
+    }
+
+    /// Asks for the process to be killed, without waiting for it to exit. Does nothing
+    /// to one that isn't a native process of the shell's: those can only be dropped.
+    pub(crate) fn start_kill(&mut self) -> std::io::Result<()> {
+        self.start_kill.as_mut().map_or(Ok(()), |kill| kill())
+    }
+
+    /// Kills the process, and reaps it. One that isn't a native process of the shell's
+    /// is left for the caller to drop, as nothing says it would ever end.
+    pub(crate) async fn kill(&mut self) {
+        if self.start_kill.is_none() {
+            return;
+        }
+        if let Err(error) = self.start_kill() {
+            if self.suspended {
+                // It would never exit.
+                tracing::warn!(%error, "failed to kill suspended child; leaving it");
+                return;
+            }
+            tracing::warn!(%error, "failed to kill child; waiting for exit");
+        }
+        let exited = self
+            .exec_future
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Err(error) = exited.await {
+            tracing::warn!(%error, "failed to reap killed child");
+        }
     }
 
     /// Waits for the process to exit.
@@ -142,17 +208,21 @@ pub enum ProcessWaitResult {
 /// A process for the shell to launch: a program the shell has already resolved
 /// (builtins, functions, and the like never get this far), with everything it
 /// should start with.
+///
+/// Its strings are the platform's native ones, because a filter may have rewritten the
+/// command to hold some that aren't Unicode, and what's launched has to be exactly what
+/// was authorized.
 #[non_exhaustive]
 pub struct LaunchRequest {
     /// Path to the executable, as resolved by the shell; relative to
     /// [`Self::working_dir`], if it's relative.
     pub program: PathBuf,
     /// The value the process should observe as `argv[0]`.
-    pub argv0: String,
+    pub argv0: OsString,
     /// Arguments to the process, not including `argv[0]`.
-    pub args: Vec<String>,
+    pub args: Vec<OsString>,
     /// The complete environment for the process.
-    pub env: Vec<(String, String)>,
+    pub env: Vec<(OsString, OsString)>,
     /// The working directory the process should start in.
     pub working_dir: PathBuf,
     /// The process's file descriptors. A standard stream (0, 1, or 2) that isn't
@@ -167,6 +237,11 @@ pub struct LaunchRequest {
     /// Whether to kill the process if the shell drops the [`ChildProcess`] for it
     /// before it exits.
     pub kill_on_drop: bool,
+    /// Whether to start the process suspended: with its program loaded, but without running
+    /// any of that program's code until the shell continues it. Only the default launcher
+    /// can do this, and only on macOS. A launcher that can't must fail; if one starts the
+    /// process anyway, the shell kills it.
+    pub start_suspended: bool,
 }
 
 /// The process group a process should run in. Platforms and

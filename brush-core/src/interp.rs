@@ -218,6 +218,7 @@ impl Execute for ast::Program {
             // errors.
             match command.execute(shell, params).await {
                 Ok(exec_result) => result = exec_result,
+                Err(err) if err.is_terminating() => return Err(err),
                 Err(err) => {
                     // Display the error and convert to an execution result.
                     let _ = shell.display_error(&mut params.stderr(shell), &err);
@@ -289,7 +290,7 @@ fn spawn_compound_in_subshell<SE: extensions::ShellExtensions>(
     let spawner = shell.task_spawner().clone();
     spawner.spawn_blocking(async move {
         let result = compound.execute(&mut shell, &params).await;
-        Ok(shell.end_subshell(result, || params.try_stderr(&shell)))
+        shell.end_subshell(result, || params.try_stderr(&shell))
     })
 }
 
@@ -316,7 +317,7 @@ fn spawn_async_ao_list_in_task<'a, SE: extensions::ShellExtensions>(
         let result = cloned_ao_list
             .execute(&mut cloned_shell, &cloned_params)
             .await;
-        Ok(cloned_shell.end_subshell(result, || cloned_params.try_stderr(&cloned_shell)))
+        cloned_shell.end_subshell(result, || cloned_params.try_stderr(&cloned_shell))
     });
 
     shell.jobs_mut().add_as_current(jobs::Job::new(
@@ -566,11 +567,11 @@ async fn spawn_pipeline_processes(
         {
             // A stage in a shell of its own that's done already ends here.
             Ok(ExecutionSpawnResult::Completed(result)) if !run_in_current_shell => {
-                shell.end_subshell(Ok(result), || stage_stderr).into()
+                shell.end_subshell(Ok(result), || stage_stderr)?.into()
             }
             Ok(spawn_result) => spawn_result,
             Err(error) if !run_in_current_shell => {
-                shell.end_subshell(Err(error), || stage_stderr).into()
+                shell.end_subshell(Err(error), || stage_stderr)?.into()
             }
             Err(error) => return Err(error),
         };
@@ -730,7 +731,7 @@ impl Execute for ast::CompoundCommand {
                 // Handle errors within the subshell context to prevent fatal errors
                 // from propagating to the parent shell.
                 let result = list.execute(&mut subshell, params).await;
-                Ok(shell.end_subshell(result, || Some(params.stderr(shell))))
+                shell.end_subshell(result, || Some(params.stderr(shell)))
             }
             Self::ForClause(f) => f.execute(shell, params).await,
             Self::CaseClause(c) => c.execute(shell, params).await,
@@ -868,11 +869,11 @@ impl Execute for ast::ForClauseCommand {
                                 unexpanded_values.iter().join(" ")
                             ),
                         )
-                        .await;
+                        .await?;
                 } else {
                     shell
                         .trace_command(params, std::format!("for {}", self.variable_name))
-                        .await;
+                        .await?;
                 }
             }
 
@@ -916,7 +917,7 @@ impl Execute for ast::CaseClauseCommand {
         if shell.options().print_commands_and_arguments {
             shell
                 .trace_command(params, std::format!("case {} in", self.value))
-                .await;
+                .await?;
         }
 
         let expanded_value = expansion::basic_expand_word(shell, params, &self.value).await?;
@@ -1214,6 +1215,9 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::SimpleComma
                 CommandPrefixOrSuffixItem::IoRedirect(redirect) => {
                     if let Err(e) = setup_redirect(&mut context.shell, &mut params, redirect).await
                     {
+                        if e.is_terminating() {
+                            return Err(e);
+                        }
                         writeln!(params.stderr(&context.shell), "error: {e}")?;
                         return Ok(ExecutionResult::general_error().into());
                     }
@@ -1345,10 +1349,11 @@ impl<SE: extensions::ShellExtensions> ExecuteInPipeline<SE> for ast::SimpleComma
 
             match execute_command(context, params, cmd_name, &assignments, args).await {
                 Ok(result) => Ok(result),
+                Err(err) if err.is_terminating() => Err(err),
                 // In a shell of its own, as an expansion error in a prefix
                 // assignment is, an error ends the stage alone.
                 Err(err) if in_owned_shell => {
-                    Ok(parent_shell.end_subshell(Err(err), || Some(stderr)).into())
+                    Ok(parent_shell.end_subshell(Err(err), || Some(stderr))?.into())
                 }
                 Err(err) => {
                     let _ = parent_shell.display_error(&mut stderr, &err);
@@ -1435,15 +1440,20 @@ async fn execute_command(
                 &params,
                 args.iter().map(|arg| arg.quote_for_tracing()).join(" "),
             )
-            .await;
+            .await?;
     }
 
     // Construct the command struct.
     let mut cmd = commands::SimpleCommand::new(shell, params, cmd_name, args);
     cmd.process_group_id = context.process_group_id;
 
-    // Run through any pre-execution hooks as best effort.
-    let _ = commands::on_preexecute(&mut cmd).await;
+    // Ordinary hook errors remain best effort; an explicit terminating error
+    // prevents dispatch. (The environment scope is left when it is dropped.)
+    if let Err(error) = commands::on_preexecute(&mut cmd).await
+        && error.is_terminating()
+    {
+        return Err(error);
+    }
 
     // Execute
     // TODO(jobs): do we need to move self back to foreground on error here?
@@ -1628,7 +1638,7 @@ async fn apply_assignment(
         let op = if assignment.append { "+=" } else { "=" };
         shell
             .trace_command(params, std::format!("{}{op}{new_value}", assignment.name))
-            .await;
+            .await?;
     }
 
     // See if we need to eval an array index.
@@ -1783,8 +1793,8 @@ pub(crate) async fn setup_redirect(
                         return Err(error::ErrorKind::InvalidRedirection.into());
                     }
 
-                    let expanded_file_path: PathBuf =
-                        shell.absolute_path(Path::new(expanded_fields.remove(0).as_str()));
+                    let requested_file_path = PathBuf::from(expanded_fields.remove(0));
+                    let expanded_file_path = shell.absolute_path(&requested_file_path);
 
                     let default_fd_if_unspecified = get_default_fd_for_redirect_kind(kind);
                     match kind {
@@ -1835,13 +1845,33 @@ pub(crate) async fn setup_redirect(
 
                     let fd_num = specified_fd_num.unwrap_or(default_fd_if_unspecified);
 
+                    let access = match kind {
+                        ast::IoFileRedirectKind::Read | ast::IoFileRedirectKind::DuplicateInput => {
+                            crate::filter::FileOpenAccess::Read
+                        }
+                        ast::IoFileRedirectKind::ReadAndWrite => {
+                            crate::filter::FileOpenAccess::ReadWrite
+                        }
+                        ast::IoFileRedirectKind::Write
+                        | ast::IoFileRedirectKind::Append
+                        | ast::IoFileRedirectKind::Clobber
+                        | ast::IoFileRedirectKind::DuplicateOutput => {
+                            crate::filter::FileOpenAccess::Write
+                        }
+                    };
+
                     let opened_file = shell
-                        .open_file(&options, &expanded_file_path, params)
+                        .open_file(&options, access, &requested_file_path, params)
                         .map_err(|err| {
-                            error::ErrorKind::RedirectionFailure(
-                                expanded_file_path.to_string_lossy().to_string(),
-                                err.to_string(),
-                            )
+                            if err.is_terminating() {
+                                err
+                            } else {
+                                error::ErrorKind::RedirectionFailure(
+                                    expanded_file_path.to_string_lossy().to_string(),
+                                    err.to_string(),
+                                )
+                                .into()
+                            }
                         })?;
 
                     params.open_files.set_fd(fd_num, opened_file);
@@ -2005,12 +2035,22 @@ fn setup_redirect_output_and_error_to(
         .append(append);
 
     let stdout_file = shell
-        .open_file(&file_options, &abs_file_path, params)
+        .open_file(
+            &file_options,
+            crate::filter::FileOpenAccess::Write,
+            file_path,
+            params,
+        )
         .map_err(|err| {
-            error::ErrorKind::RedirectionFailure(
-                abs_file_path.to_string_lossy().to_string(),
-                err.to_string(),
-            )
+            if err.is_terminating() {
+                err
+            } else {
+                error::ErrorKind::RedirectionFailure(
+                    abs_file_path.to_string_lossy().to_string(),
+                    err.to_string(),
+                )
+                .into()
+            }
         })?;
 
     let stderr_file = stdout_file.clone();
