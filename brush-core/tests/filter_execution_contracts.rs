@@ -180,7 +180,12 @@ mod final_authorization {
             &self,
             mut params: ExternalCmdParams<'a, SE>,
         ) -> PreFilterResult<ExternalCmdParams<'a, SE>, ExternalCmdOutput> {
-            params.command.set_program(&self.program).arg(&self.marker);
+            // `touch` may be a multi-call program that goes by its name.
+            params
+                .command
+                .set_program(&self.program)
+                .set_argv0("touch")
+                .arg(&self.marker);
             PreFilterResult::Continue(params)
         }
     }

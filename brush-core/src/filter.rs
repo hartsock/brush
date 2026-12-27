@@ -362,51 +362,7 @@ impl<'a, SE: ShellExtensions> SourceScriptParams<'a, SE> {
 // External command builder (introspectable)
 //
 
-/// An explicitly owned descriptor capability delegated to one Unix child.
-///
-/// This does not open a path or expose an ambient descriptor: the caller must
-/// already own the source. Standard streams retain the shell's redirections.
-#[cfg(unix)]
-#[derive(Clone, Debug)]
-pub struct DelegatedFd {
-    target: crate::ShellFd,
-    source: std::sync::Arc<std::fs::File>,
-}
-
-#[cfg(unix)]
-impl DelegatedFd {
-    /// Owns a source descriptor for delegation to a child descriptor above stderr.
-    pub fn new(target: crate::ShellFd, source: std::os::fd::OwnedFd) -> Result<Self, error::Error> {
-        if target <= crate::openfiles::OpenFiles::STDERR_FD || target == crate::ShellFd::MAX {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "delegated descriptor target must be above stderr and below the mapping sentinel",
-            )
-            .into());
-        }
-        // OwnedFd by itself does not imply CLOEXEC (for example, dup() clears
-        // it). Its safe clone operation atomically creates a CLOEXEC descriptor;
-        // close the original before returning so unrelated spawns cannot inherit
-        // an ambient source retained by this capability.
-        let private_source = source.try_clone()?;
-        drop(source);
-        Ok(Self {
-            target,
-            source: std::sync::Arc::new(private_source.into()),
-        })
-    }
-
-    /// Returns the descriptor number requested in the child.
-    pub const fn target(&self) -> crate::ShellFd {
-        self.target
-    }
-
-    /// Borrows the owned source capability for final policy inspection.
-    pub fn source(&self) -> std::os::fd::BorrowedFd<'_> {
-        use std::os::fd::AsFd as _;
-        self.source.as_fd()
-    }
-}
+pub use crate::sys::fd::DelegatedFd;
 
 /// An introspectable command builder for external process execution.
 ///
@@ -430,7 +386,6 @@ pub struct ExternalCommand {
     envs: Vec<(std::ffi::OsString, std::ffi::OsString)>,
     current_dir: Option<std::path::PathBuf>,
     env_clear: bool,
-    #[cfg(unix)]
     delegated_fds: Vec<DelegatedFd>,
 }
 
@@ -444,7 +399,6 @@ impl ExternalCommand {
             envs: Vec::new(),
             current_dir: None,
             env_clear: false,
-            #[cfg(unix)]
             delegated_fds: Vec::new(),
         }
     }
@@ -522,7 +476,7 @@ impl ExternalCommand {
         key: impl AsRef<std::ffi::OsStr>,
         val: impl AsRef<std::ffi::OsStr>,
     ) -> &mut Self {
-        #[cfg(windows)]
+        #[cfg(windows)] // ast-grep-ignore: platform-cfg-outside-sys
         {
             // Windows treats environment keys case-insensitively. Let the
             // standard command builder normalize them so final authorization
@@ -536,7 +490,7 @@ impl ExternalCommand {
                 .filter_map(|(name, value)| value.map(|value| (name.to_owned(), value.to_owned())))
                 .collect();
         }
-        #[cfg(not(windows))]
+        #[cfg(not(windows))] // ast-grep-ignore: platform-cfg-outside-sys
         {
             if let Some((_, value)) = self.envs.iter_mut().find(|(name, _)| name == key.as_ref()) {
                 val.as_ref().clone_into(value);
@@ -557,13 +511,13 @@ impl ExternalCommand {
     /// Delegates an already-owned descriptor to this child only.
     ///
     /// The final authorization hook sees every delegation. Duplicate targets
-    /// and collisions with shell redirections fail before the child is spawned.
-    #[cfg(unix)]
+    /// and collisions with shell redirections fail before the child is spawned. Only
+    /// Unix has descriptors to delegate; elsewhere, no [`DelegatedFd`] can be made.
     pub fn delegate_fd(&mut self, descriptor: DelegatedFd) -> Result<&mut Self, error::Error> {
         if self
             .delegated_fds
             .iter()
-            .any(|fd| fd.target == descriptor.target)
+            .any(|fd| fd.target() == descriptor.target())
         {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
@@ -576,12 +530,12 @@ impl ExternalCommand {
     }
 
     /// Returns the exact descriptor capabilities proposed for the child.
-    #[cfg(unix)]
     pub fn delegated_fds(&self) -> &[DelegatedFd] {
         &self.delegated_fds
     }
 
-    /// Converts this into a `std::process::Command`.
+    /// Converts this into a `std::process::Command`, on platforms that can start one.
+    #[cfg(any(unix, windows))] // ast-grep-ignore: platform-cfg-outside-sys
     pub fn into_std_command(self) -> Result<std::process::Command, error::Error> {
         use crate::sys::commands::CommandExt as _;
         use crate::sys::commands::CommandFdInjectionExt as _;
@@ -613,29 +567,19 @@ impl ExternalCommand {
 
     /// Adds the descriptors delegated to the command to those its process is to have
     /// open. Fails if one would replace a redirection.
-    #[allow(
-        unused_variables,
-        clippy::unused_self,
-        clippy::unnecessary_wraps,
-        reason = "explicit delegation is currently Unix-specific"
-    )]
     pub(crate) fn delegate_fds_to(
         &self,
         open_files: &mut crate::openfiles::OpenFiles,
     ) -> Result<(), error::Error> {
-        #[cfg(unix)]
         for delegated in &self.delegated_fds {
-            if open_files.try_fd(delegated.target).is_some() {
+            if open_files.try_fd(delegated.target()).is_some() {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
                     "delegated descriptor collides with a shell redirection",
                 )
                 .into());
             }
-            open_files.set_fd(
-                delegated.target,
-                crate::openfiles::OpenFile::File(delegated.source.clone()),
-            );
+            open_files.set_fd(delegated.target(), delegated.open_file());
         }
         Ok(())
     }
@@ -1147,7 +1091,7 @@ mod tests {
     use crate::Shell;
     use crate::extensions::DefaultShellExtensions;
 
-    #[cfg(windows)]
+    #[cfg(windows)] // ast-grep-ignore: platform-cfg-outside-sys
     #[test]
     fn external_command_environment_matches_windows_key_identity() {
         let mut command = ExternalCommand::new("fixture");
@@ -1171,7 +1115,7 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
+    #[cfg(unix)] // ast-grep-ignore: platform-cfg-outside-sys
     #[test]
     fn external_command_environment_preserves_distinct_unix_key_case() {
         let mut command = ExternalCommand::new("fixture");
