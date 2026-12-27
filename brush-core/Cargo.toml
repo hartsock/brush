@@ -25,7 +25,7 @@ experimental-parser = ["brush-parser/winnow-parser"]
 [dependencies]
 async-recursion = "1.1.1"
 async-trait = "0.1.89"
-brush-parser = { package = "brush-ocap-parser", version = "=0.5.0-rc.1", path = "../brush-parser" }
+brush-parser = { package = "brush-ocap-parser", version = "=0.5.0-rc.2", path = "../brush-parser" }
 bon = "3.9.1"
 cached = "2.0.2"
 cfg-if = "1.0.4"

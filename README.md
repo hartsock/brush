@@ -6,7 +6,7 @@ distinct package identities:
 
 | Package | Candidate version | Rust import |
 | --- | --- | --- |
-| `brush-ocap-parser` | `0.5.0-rc.1` | `brush_parser` |
+| `brush-ocap-parser` | `0.5.0-rc.2` | `brush_parser` |
 | `brush-ocap-core` | `0.6.0-rc.2` | `brush_core` |
 | `brush-ocap-winnow-args-adapter` | `0.1.0-rc.1` | `brush_winnow_args_adapter` |
 | `brush-ocap-builtins` | `0.3.0-rc.2` | `brush_builtins` |
