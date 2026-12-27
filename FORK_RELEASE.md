@@ -17,14 +17,21 @@ versions, and GitHub release URLs when performing it.
 | --- | --- | --- | --- |
 | `brush-ocap-parser` | `0.5.0-rc.1` | `brush_parser` | None |
 | `brush-ocap-core` | `0.6.0-rc.2` | `brush_core` | Parser |
-| `brush-ocap-builtins` | `0.3.0-rc.2` | `brush_builtins` | Core, parser |
+| `brush-ocap-winnow-args-adapter` | `0.1.0-rc.1` | `brush_winnow_args_adapter` | Core |
+| `brush-ocap-builtins` | `0.3.0-rc.2` | `brush_builtins` | Core, adapter, parser |
 | `brush-ocap-coreutils-builtins` | `0.2.0-rc.2` | `brush_coreutils_builtins` | None |
 
-This candidate updates core, builtins and coreutils. Parser stays at
-`0.5.0-rc.1`. The filter API shares parser types across packages, so each
-consumer must use the same parser release.
+This candidate updates core, builtins and coreutils, and adds the argument
+parsing adapter, which builtins needs since upstream moved off clap. The filter
+API shares parser types across packages, so each consumer must use the same
+parser release.
 
-The manifests use these four package names and versions while preserving the
+> **Before publishing:** the parser's manifest still says `0.5.0-rc.1`. That
+> version is already on crates.io, built from sources older than the upstream
+> ones this branch is based on. Give the parser a new version and pin it here,
+> or core will resolve to the old parser once it is published.
+
+The manifests use these five package names and versions while preserving the
 Rust library names. Dependency aliases throughout the workspace keep existing
 import and feature names stable. For example, the core's parser dependency is:
 
@@ -47,11 +54,12 @@ Record any unavailable platform or external check explicitly. Cross-platform
 claims need Linux, macOS, and Windows evidence; a host-only pass is not that
 evidence.
 
-Use Rust 1.89 or later to check all three changed packages together.
+Use Rust 1.89 or later to check all the changed packages together.
 
 ```sh
 cargo package --locked --registry crates-io \
   -p brush-ocap-core@0.6.0-rc.2 \
+  -p brush-ocap-winnow-args-adapter@0.1.0-rc.1 \
   -p brush-ocap-builtins@0.3.0-rc.2 \
   -p brush-ocap-coreutils-builtins@0.2.0-rc.2 \
   --target-dir target/fork-release
@@ -73,18 +81,19 @@ a staging registry before uploading; do not replace verification with
 ## Publish the fork
 
 Authenticate through Cargo's credential provider or interactive `cargo login`.
-Check publisher permissions for all three packages without displaying tokens.
-Upload from the verified commit and wait for the core index entry before
-publishing builtins.
+Check publisher permissions for all the packages without displaying tokens. The
+adapter is a new package name. Upload from the verified commit in this order,
+waiting for each index entry before publishing the next.
 
 ```sh
 cargo publish --locked --registry crates-io -p brush-ocap-core@0.6.0-rc.2
+cargo publish --locked --registry crates-io -p brush-ocap-winnow-args-adapter@0.1.0-rc.1
 cargo publish --locked --registry crates-io -p brush-ocap-builtins@0.3.0-rc.2
 cargo publish --locked --registry crates-io -p brush-ocap-coreutils-builtins@0.2.0-rc.2
 ```
 
 For subsequent releases, `release-plz.toml` disables processing, registry
-publication, and tags by default, then enables only the four fork package
+publication, and tags by default, then enables only the five fork package
 names. It targets `hartsock/brush`, uses package-prefixed tags, and marks
 prereleases from their versions. GitHub releases start as drafts, following
 the existing maintainer workflow; those drafts do not make a crates.io upload
@@ -100,7 +109,7 @@ path.
 
 ## Prove Newt against the published fork
 
-Resolve all four versions from the registry in a fresh consumer build with no
+Resolve all five versions from the registry in a fresh consumer build with no
 path or git patches for Brush. Update Bridle's core, builtins and coreutils
 pins to the second candidates listed above. Keep the parser at
 `=0.5.0-rc.1` across consumers so filter signatures share one parser type.

@@ -18,5 +18,5 @@ bench = false
 workspace = true
 
 [dependencies]
-brush-core = { package = "brush-ocap-core", version = "=0.6.0-rc.1", path = "../brush-core" }
+brush-core = { package = "brush-ocap-core", version = "=0.6.0-rc.2", path = "../brush-core" }
 winnow-args = { version = "0.6.0", default-features = false, features = ["derive", "help-text", "terminal-size"] }
