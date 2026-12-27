@@ -26,6 +26,8 @@ pub struct ChildProcess {
     pgid: Option<sys::process::ProcessId>,
     /// How to kill the child, if it's a native process of the shell's.
     start_kill: Option<StartKill>,
+    /// Whether the child was started suspended, and not continued yet.
+    suspended: bool,
 }
 
 impl ChildProcess {
@@ -43,6 +45,7 @@ impl ChildProcess {
             pid: None,
             pgid: None,
             start_kill: None,
+            suspended: false,
         }
     }
 
@@ -68,6 +71,31 @@ impl ChildProcess {
         self
     }
 
+    /// Marks the process as having been started suspended.
+    #[allow(dead_code, reason = "only some platforms can do this")]
+    #[must_use]
+    pub(crate) const fn started_suspended(mut self) -> Self {
+        self.suspended = true;
+        self
+    }
+
+    /// Returns whether the process was started suspended, and not continued yet.
+    pub(crate) const fn is_suspended(&self) -> bool {
+        self.suspended
+    }
+
+    /// Continues the process, if it was started suspended.
+    pub(crate) fn continue_if_suspended(&mut self) -> Result<(), error::Error> {
+        if self.suspended
+            && let Some(pid) = self.pid
+        {
+            // The ID is still the process's own, as it wasn't waited for yet.
+            sys::signal::continue_process(pid)?;
+        }
+        self.suspended = false;
+        Ok(())
+    }
+
     /// Returns the process's ID, if it's a native process of the shell's.
     pub const fn pid(&self) -> Option<sys::process::ProcessId> {
         self.pid
@@ -91,6 +119,11 @@ impl ChildProcess {
             return;
         }
         if let Err(error) = self.start_kill() {
+            if self.suspended {
+                // It would never exit.
+                tracing::warn!(%error, "failed to kill suspended child; leaving it");
+                return;
+            }
             tracing::warn!(%error, "failed to kill child; waiting for exit");
         }
         let exited = self
@@ -204,6 +237,11 @@ pub struct LaunchRequest {
     /// Whether to kill the process if the shell drops the [`ChildProcess`] for it
     /// before it exits.
     pub kill_on_drop: bool,
+    /// Whether to start the process suspended: with its program loaded, but without running
+    /// any of that program's code until the shell continues it. Only the default launcher
+    /// can do this, and only on macOS. A launcher that can't must fail; if one starts the
+    /// process anyway, the shell kills it.
+    pub start_suspended: bool,
 }
 
 /// The process group a process should run in. Platforms and

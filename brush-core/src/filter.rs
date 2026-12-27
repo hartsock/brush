@@ -678,9 +678,28 @@ pub trait CmdExecFilter: Clone + Default + Send + Sync + 'static {
         None
     }
 
+    /// Selects whether to start the immutable, authorized command suspended: with its
+    /// program loaded, but without running any of that program's code until
+    /// [`external_cmd_spawned`](Self::external_cmd_spawned) succeeds. If that hook fails or
+    /// is cancelled, the child is killed without having run. This lets the hook inspect the
+    /// process before it can exit, execute another program or act.
+    ///
+    /// Only macOS supports this; elsewhere, a command it's selected for fails to start. Nor
+    /// does it apply to `exec`, which has no child to observe. The default is not to.
+    ///
+    /// The child is only stopped, as by `SIGSTOP`, so this isn't a defense against other
+    /// processes: any that may signal the child, such as an earlier command in the same
+    /// pipeline, can start it early with `SIGCONT`. And if the shell itself dies before
+    /// the hook is done, the system may leave the child suspended, kill it with `SIGHUP`
+    /// or, if it ignores that signal (as under `nohup`), continue it.
+    fn start_suspended(&self, _command: &ExternalCommand) -> bool {
+        false
+    }
+
     /// Observes a successfully spawned child and the exact authorized command.
     ///
-    /// The child can already run, but its spawn result is not exposed until this
+    /// The child can already run, unless [`start_suspended`](Self::start_suspended) was
+    /// selected for it, but its spawn result is not exposed until this
     /// hook completes. A failure terminates and reaps that child, then propagates
     /// as a terminating shell error. Embedders may use this to register a scoped
     /// capability before answering requests from the child. This is not called
@@ -857,6 +876,10 @@ impl<First: CmdExecFilter, Second: CmdExecFilter> CmdExecFilter for FilterStack<
                 b()
             })),
         }
+    }
+
+    fn start_suspended(&self, command: &ExternalCommand) -> bool {
+        self.first.start_suspended(command) || self.second.start_suspended(command)
     }
 
     async fn external_cmd_spawned(

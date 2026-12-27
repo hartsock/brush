@@ -31,6 +31,13 @@ launching the approved command. Use it to narrow the child's permissions
 without changing the shell or the next command. If setup fails, the program
 does not start. Filters that omit the hook keep the usual launch path.
 
+On macOS, `CmdExecFilter::start_suspended` has the approved command's program
+loaded but not run until `external_cmd_spawned` succeeds, so that hook can
+inspect the process before it acts or exits. It is off by default, and a
+command it is selected for fails to start on other platforms. It needs
+permission to signal children, which a Seatbelt profile can deny. See its
+documentation for what it does not protect against.
+
 Use dependency aliases with exact candidate requirements, for example:
 
 ```toml

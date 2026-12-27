@@ -341,6 +341,20 @@ waiter. Successful registration restores the configured lifecycle policy;
 worker embedders should enable `kill_external_commands_on_drop` for subsequent
 execution as well.
 
+On macOS, a filter can select `start_suspended` for a command to close the window
+in which the child runs before it is registered. The program is loaded, so the
+hook can inspect the real process, but it runs only once the hook succeeds. The
+last step of the forked child is then `posix_spawn` with `POSIX_SPAWN_SETEXEC`
+and `POSIX_SPAWN_START_SUSPENDED`, in place of `execvp`; everything before that,
+including `spawn_setup`, is unchanged. The launch fails rather than falling back:
+other platforms and launchers that ignore the request are refused.
+
+The child is stopped as by `SIGSTOP`. Any process allowed to signal it can start
+it early with `SIGCONT`, so a broker must still withhold replies until
+registration. If the shell dies first, the child may be left suspended, be killed
+by `SIGHUP`, or run if it ignores that signal. A sandboxed shell needs permission
+to signal its children.
+
 A private broker can use this mechanism without granting a new filesystem path
 or network destination. Possession of a transport endpoint is not permission to
 sign arbitrary data: the parent must still validate invocation identity,

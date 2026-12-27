@@ -11,6 +11,8 @@ use crate::error;
 pub use crate::sys::tokio_process as process;
 pub mod resource;
 pub mod signal;
+#[cfg(target_os = "macos")]
+pub(crate) mod suspended_start;
 pub(crate) use crate::sys::tokio_tasks as tasks;
 pub mod terminal;
 pub(crate) mod users;

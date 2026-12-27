@@ -257,6 +257,7 @@ pub fn compose_launch_request<S: AsRef<str>, SE: extensions::ShellExtensions>(
         open_files: context.iter_fds().into(),
         process_group: processes::ProcessGroup::Inherit,
         kill_on_drop: context.shell.options().kill_external_commands_on_drop,
+        start_suspended: false,
     }
 }
 
@@ -337,6 +338,7 @@ pub fn compose_filtered_launch_request<SE: extensions::ShellExtensions>(
         open_files,
         process_group: processes::ProcessGroup::Inherit,
         kill_on_drop: context.shell.options().kill_external_commands_on_drop,
+        start_suspended: false,
     })
 }
 
@@ -847,13 +849,22 @@ impl Drop for PendingChildRegistration<'_> {
     }
 }
 
-/// Has the filter register a child that was just started for `command`. A child
-/// whose registration fails is killed and reaped, and the error terminates the
-/// run; one whose registration is cancelled is killed.
+/// Has the filter register a child that was just started for `command`, then continues
+/// the child if it was started suspended. A child whose registration fails is killed and
+/// reaped, and the error terminates the run; one whose registration is cancelled is killed.
+///
+/// # Arguments
+///
+/// * `context` - The context the command is being executed in.
+/// * `command` - The command.
+/// * `child` - The child.
+/// * `must_be_suspended` - Whether the child was to be started suspended. If so and it
+///   wasn't, its registration fails.
 async fn register_child(
     context: &ExecutionContext<'_, impl extensions::ShellExtensions>,
     command: &ExternalCommand,
     child: &mut processes::ChildProcess,
+    must_be_suspended: bool,
 ) -> Result<(), error::Error> {
     let mut registration = PendingChildRegistration {
         child,
@@ -863,12 +874,20 @@ async fn register_child(
         .child
         .pid()
         .and_then(|pid| u32::try_from(pid).ok());
-    let registered = context
-        .shell
-        .cmd_exec_filter()
-        .external_cmd_spawned(command, pid)
-        .await;
-    if let Err(error) = registered {
+    let registered = if must_be_suspended && !registration.child.is_suspended() {
+        // The launcher ignored the request. The child may be running already.
+        Err(error::Error::from(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "launcher did not start the process suspended",
+        )))
+    } else {
+        context
+            .shell
+            .cmd_exec_filter()
+            .external_cmd_spawned(command, pid)
+            .await
+    };
+    if let Err(error) = registered.and_then(|()| registration.child.continue_if_suspended()) {
         registration.child.kill().await;
         return Err(error.into_terminating());
     }
@@ -893,6 +912,9 @@ pub(crate) async fn execute_external_command(
     );
 
     let mut request = compose_filtered_launch_request(&context, command)?;
+
+    let start_suspended = context.shell.cmd_exec_filter().start_suspended(command);
+    request.start_suspended = start_suspended;
 
     // Set up process group state.
     request.process_group = if new_pg {
@@ -922,7 +944,7 @@ pub(crate) async fn execute_external_command(
     let launcher = context.shell.process_launcher();
     match crate::filter::with_spawn_setup(setup, || launcher.spawn(request))? {
         Ok(mut child) => {
-            register_child(&context, command, &mut child).await?;
+            register_child(&context, command, &mut child, start_suspended).await?;
             Ok(ExecutionSpawnResult::StartedProcess(child))
         }
         Err(spawn_err) => {
