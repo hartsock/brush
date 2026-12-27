@@ -95,9 +95,9 @@ schema = ["dep:schemars"]
 workspace = true
 
 [dependencies]
-brush-core = { package = "brush-ocap-core", version = "=0.6.0-rc.2", path = "../brush-core" }
-brush-winnow-args-adapter = { package = "brush-ocap-winnow-args-adapter", version = "=0.1.0-rc.1", path = "../brush-winnow-args-adapter" }
-brush-builtins = { package = "brush-ocap-builtins", version = "=0.3.0-rc.2", path = "../brush-builtins" }
+brush-core = { package = "brush-ocap-core", version = "=0.6.0-rc.3", path = "../brush-core" }
+brush-winnow-args-adapter = { package = "brush-ocap-winnow-args-adapter", version = "=0.1.0-rc.2", path = "../brush-winnow-args-adapter" }
+brush-builtins = { package = "brush-ocap-builtins", version = "=0.3.0-rc.3", path = "../brush-builtins" }
 brush-interactive = { version = "^0.5.0", path = "../brush-interactive" }
 brush-coreutils-builtins = { package = "brush-ocap-coreutils-builtins", version = "=0.2.0-rc.2", path = "../brush-coreutils-builtins", optional = true }
 brush-experimental-builtins = { version = "^0.2.0", path = "../brush-experimental-builtins", optional = true }

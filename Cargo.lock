@@ -442,7 +442,7 @@ dependencies = [
 
 [[package]]
 name = "brush-ocap-builtins"
-version = "0.3.0-rc.2"
+version = "0.3.0-rc.3"
 dependencies = [
  "anyhow",
  "brush-ocap-core",
@@ -467,7 +467,7 @@ dependencies = [
 
 [[package]]
 name = "brush-ocap-core"
-version = "0.6.0-rc.2"
+version = "0.6.0-rc.3"
 dependencies = [
  "anyhow",
  "async-recursion",
@@ -624,7 +624,7 @@ dependencies = [
 
 [[package]]
 name = "brush-ocap-winnow-args-adapter"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "brush-ocap-core",
  "winnow-args",

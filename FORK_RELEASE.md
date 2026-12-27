@@ -16,13 +16,14 @@ versions, and GitHub release URLs when performing it.
 | Package | Candidate version | Rust library name | Fork dependencies |
 | --- | --- | --- | --- |
 | `brush-ocap-parser` | `0.5.0-rc.2` | `brush_parser` | None |
-| `brush-ocap-core` | `0.6.0-rc.2` | `brush_core` | Parser |
-| `brush-ocap-winnow-args-adapter` | `0.1.0-rc.1` | `brush_winnow_args_adapter` | Core |
-| `brush-ocap-builtins` | `0.3.0-rc.2` | `brush_builtins` | Core, adapter, parser |
+| `brush-ocap-core` | `0.6.0-rc.3` | `brush_core` | Parser |
+| `brush-ocap-winnow-args-adapter` | `0.1.0-rc.2` | `brush_winnow_args_adapter` | Core |
+| `brush-ocap-builtins` | `0.3.0-rc.3` | `brush_builtins` | Core, adapter, parser |
 | `brush-ocap-coreutils-builtins` | `0.2.0-rc.2` | `brush_coreutils_builtins` | None |
 
-This candidate updates parser, core, builtins and coreutils, and adds the argument
-parsing adapter, which builtins needs since upstream moved off clap. The filter
+This candidate updates core, which gains the suspended start on macOS, and the
+adapter and builtins, which pin it. The parser and coreutils are unchanged since
+the second candidate and are already published at these versions. The filter
 API shares parser types across packages, so each consumer must use the same
 parser release.
 
@@ -54,9 +55,9 @@ Use Rust 1.89 or later to check all the changed packages together.
 ```sh
 cargo package --locked --registry crates-io \
   -p brush-ocap-parser@0.5.0-rc.2 \
-  -p brush-ocap-core@0.6.0-rc.2 \
-  -p brush-ocap-winnow-args-adapter@0.1.0-rc.1 \
-  -p brush-ocap-builtins@0.3.0-rc.2 \
+  -p brush-ocap-core@0.6.0-rc.3 \
+  -p brush-ocap-winnow-args-adapter@0.1.0-rc.2 \
+  -p brush-ocap-builtins@0.3.0-rc.3 \
   -p brush-ocap-coreutils-builtins@0.2.0-rc.2 \
   --target-dir target/fork-release
 ```
@@ -77,16 +78,14 @@ a staging registry before uploading; do not replace verification with
 ## Publish the fork
 
 Authenticate through Cargo's credential provider or interactive `cargo login`.
-Check publisher permissions for all the packages without displaying tokens. The
-adapter is a new package name. Upload from the verified commit in this order,
-waiting for each index entry before publishing the next.
+Check publisher permissions for all the packages without displaying tokens.
+Upload the changed packages from the verified commit in this order, waiting for
+each index entry before publishing the next.
 
 ```sh
-cargo publish --locked --registry crates-io -p brush-ocap-parser@0.5.0-rc.2
-cargo publish --locked --registry crates-io -p brush-ocap-core@0.6.0-rc.2
-cargo publish --locked --registry crates-io -p brush-ocap-winnow-args-adapter@0.1.0-rc.1
-cargo publish --locked --registry crates-io -p brush-ocap-builtins@0.3.0-rc.2
-cargo publish --locked --registry crates-io -p brush-ocap-coreutils-builtins@0.2.0-rc.2
+cargo publish --locked --registry crates-io -p brush-ocap-core@0.6.0-rc.3
+cargo publish --locked --registry crates-io -p brush-ocap-winnow-args-adapter@0.1.0-rc.2
+cargo publish --locked --registry crates-io -p brush-ocap-builtins@0.3.0-rc.3
 ```
 
 For subsequent releases, `release-plz.toml` disables processing, registry
@@ -108,7 +107,7 @@ path.
 
 Resolve all five versions from the registry in a fresh consumer build with no
 path or git patches for Brush. Update Bridle's parser, core, builtins and
-coreutils pins to the second candidates listed above. Keep the parser at
+coreutils pins to the versions listed above. Keep the parser at
 `=0.5.0-rc.2` across consumers so filter signatures share one parser type.
 Verify the exact versions in the downstream manifest and lockfile.
 
