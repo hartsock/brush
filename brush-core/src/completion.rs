@@ -966,10 +966,14 @@ async fn call_completion_function(
 
     tracing::debug!(target: trace_categories::COMPLETION, "[completion function '{function_name}' returned: {invoke_result:?}]");
 
-    let result = invoke_result.unwrap_or_else(|e| {
-        tracing::warn!(target: trace_categories::COMPLETION, "error while running completion function '{function_name}': {e}");
-        1 // Report back a non-zero exit code.
-    });
+    let result = match invoke_result {
+        Ok(result) => result,
+        Err(e) if e.is_terminating() => return Err(e),
+        Err(e) => {
+            tracing::warn!(target: trace_categories::COMPLETION, "error while running completion function '{function_name}': {e}");
+            1 // Report back a non-zero exit code.
+        }
+    };
 
     // Like bash, take `COMPREPLY` out of the shell even if it's discarded below.
     let reply = shell.env_mut().unset("COMPREPLY")?;
@@ -1233,7 +1237,8 @@ pub(crate) async fn complete(
     // asking, there's nothing to complete with.
     let mut completed = None;
     for _ in 0..=MAX_RESTARTS {
-        if let Generated::Candidates(candidates_and_options) = complete_word(shell, context).await {
+        if let Generated::Candidates(candidates_and_options) = complete_word(shell, context).await?
+        {
             completed = Some(candidates_and_options);
             break;
         }
@@ -1263,27 +1268,34 @@ fn word_break_chars(shell: &Shell<impl extensions::ShellExtensions>) -> Vec<char
 
 /// Completes the word being completed in `context`'s line, with the completion spec that
 /// applies to it if there is one, or else with basic completion. Returns the candidates and
-/// how to process them.
+/// how to process them. Fails only with a terminating error.
 async fn complete_word(
     shell: &mut Shell<impl extensions::ShellExtensions>,
     mut context: Context<'_>,
-) -> Generated<(Vec<String>, ProcessingOptions)> {
+) -> Result<Generated<(Vec<String>, ProcessingOptions)>, error::Error> {
     // Look the spec up afresh each time: a completion function that asks for completion to
     // restart may have registered a new one.
     let Some((spec, spec_name, command_name)) = shell.completion_config().find_spec(&context.line)
     else {
-        return Generated::Candidates(get_completions_using_basic_lookup(shell, &context).await);
+        return Ok(Generated::Candidates(
+            get_completions_using_basic_lookup(shell, &context).await,
+        ));
     };
     let spec = spec.clone();
     let spec_name = spec_name.as_str().to_owned();
     context.line.command_name = command_name;
 
-    spec.complete(shell, &context, spec_name)
-        .await
-        .unwrap_or_else(|err| {
+    match spec.complete(shell, &context, spec_name).await {
+        Ok(generated) => Ok(generated),
+        Err(err) if err.is_terminating() => Err(err),
+        Err(err) => {
             tracing::debug!(target: trace_categories::COMPLETION, "completion spec failed: {err}");
-            Generated::Candidates((Vec::new(), ProcessingOptions::default()))
-        })
+            Ok(Generated::Candidates((
+                Vec::new(),
+                ProcessingOptions::default(),
+            )))
+        }
+    }
 }
 
 async fn get_file_completions(

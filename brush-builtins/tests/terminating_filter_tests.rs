@@ -148,6 +148,75 @@ async fn terminating_filter_escapes_nested_execution_recovery() -> Result<()> {
     Ok(())
 }
 
+/// An arithmetic expression that fails to expand is an arithmetic error of its own, which
+/// mustn't stand in for the terminating one.
+#[tokio::test]
+async fn terminating_filter_escapes_arithmetic() -> Result<()> {
+    const RUNAWAY: &str = "$(while true; do :; done)";
+    for script in [
+        format!("x=$(( {RUNAWAY} )); false"),
+        format!("(( {RUNAWAY} )); false"),
+        format!("for ((i={RUNAWAY};;)); do break; done; false"),
+        format!("a[{RUNAWAY}]=1; false"),
+        format!("a=(1 2); echo \"${{a[{RUNAWAY}]}}\"; false"),
+        format!("y=abc; echo \"${{y:{RUNAWAY}}}\"; false"),
+        format!("[[ 1 -eq {RUNAWAY} ]]; false"),
+    ] {
+        assert_terminates(&script, false).await?;
+    }
+    Ok(())
+}
+
+/// Tracing ignores errors expanding `PS4`, but not terminating ones.
+#[tokio::test]
+async fn terminating_filter_escapes_tracing() -> Result<()> {
+    for traced in [
+        "echo hi",
+        "x=1",
+        "(( 1 ))",
+        "[[ a = a ]]",
+        "[[ -n a ]]",
+        "case a in a) ;; esac",
+        "for i in a; do true; done",
+    ] {
+        assert_terminates(
+            &format!("PS4='$(while true; do :; done)'; set -x; {traced}; false"),
+            false,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// Completion ignores errors from a completion function, but not terminating ones.
+#[tokio::test]
+async fn terminating_filter_escapes_completion() -> Result<()> {
+    assert_terminates(
+        "f() { while true; do :; done; }; compgen -F f x; false",
+        false,
+    )
+    .await?;
+
+    let filter = BudgetFilter {
+        terminating: true,
+        allowance: 2,
+        ..Default::default()
+    };
+    let mut shell = shell(filter.clone(), false).await?;
+    let params = shell.default_exec_params();
+    let _ = shell
+        .run_string(
+            "f() { while true; do :; done; }; complete -F f cmd",
+            &brush_core::SourceInfo::default(),
+            &params,
+        )
+        .await?;
+    let completed = shell.complete("cmd x", 5).await;
+    assert!(completed.is_err_and(|error| error.is_terminating()));
+    assert_eq!(filter.body_calls.load(Ordering::Relaxed), 3);
+    Ok(())
+}
+
 #[tokio::test]
 async fn terminating_filter_survives_sourced_builtin_error_wrapping() -> Result<()> {
     let temporary = tempfile::tempdir()?;
