@@ -7,9 +7,9 @@ distinct package identities:
 | Package | Candidate version | Rust import |
 | --- | --- | --- |
 | `brush-ocap-parser` | `0.5.0-rc.2` | `brush_parser` |
-| `brush-ocap-core` | `0.6.0-rc.2` | `brush_core` |
-| `brush-ocap-winnow-args-adapter` | `0.1.0-rc.1` | `brush_winnow_args_adapter` |
-| `brush-ocap-builtins` | `0.3.0-rc.2` | `brush_builtins` |
+| `brush-ocap-core` | `0.6.0-rc.3` | `brush_core` |
+| `brush-ocap-winnow-args-adapter` | `0.1.0-rc.2` | `brush_winnow_args_adapter` |
+| `brush-ocap-builtins` | `0.3.0-rc.3` | `brush_builtins` |
 | `brush-ocap-coreutils-builtins` | `0.2.0-rc.2` | `brush_coreutils_builtins` |
 
 For the second candidate, `history::ItemTimestamp` is a type of its own.
@@ -41,7 +41,7 @@ documentation for what it does not protect against.
 Use dependency aliases with exact candidate requirements, for example:
 
 ```toml
-brush-core = { package = "brush-ocap-core", version = "=0.6.0-rc.2" }
+brush-core = { package = "brush-ocap-core", version = "=0.6.0-rc.3" }
 ```
 
 See [filter architecture](docs/reference/filter-architecture.md) and the
