@@ -27,12 +27,12 @@ tokio = { version = "1.52.3", features = ["rt"] }
 
 [dependencies.brush-core]
 package = "brush-ocap-core"
-version = "=0.6.0-rc.1"
+version = "=0.6.0-rc.2"
 path = "../brush-core"
 
 [dependencies.brush-parser]
 package = "brush-ocap-parser"
-version = "=0.5.0-rc.1"
+version = "=0.5.0-rc.2"
 path = "../brush-parser"
 features = ["arbitrary"]
 
@@ -60,3 +60,5 @@ path = "fuzz_targets/fuzz_highlight.rs"
 test = false
 doc = false
 bench = false
+
+# Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 22:38 EST | Date: 2026-12-25

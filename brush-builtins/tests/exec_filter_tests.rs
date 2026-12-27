@@ -39,6 +39,7 @@ const MARKER: &str = "@MARKER@";
 struct RecordingDenier {
     record: PathBuf,
     seen: Arc<Mutex<usize>>,
+    deny_at_setup: bool,
 }
 
 /// Wires the denier in as the shell's command-execution filter.
@@ -55,6 +56,20 @@ type DenyingExtensions = ShellExtensionsImpl<
     reason = "Test hooks defer their effects until polled"
 )]
 impl CmdExecFilter for RecordingDenier {
+    fn spawn_setup(
+        &self,
+        _: &brush_core::filter::ExternalCommand,
+    ) -> Option<brush_core::filter::SpawnSetup> {
+        self.deny_at_setup.then(|| {
+            let path = self.record.with_extension("setup");
+            let setup: brush_core::filter::SpawnSetup = Box::new(move || {
+                std::fs::write(path, "entered")?;
+                Err(brush_core::ErrorKind::PermissionDenied.into())
+            });
+            setup
+        })
+    }
+
     async fn authorize_external_cmd<SE: brush_core::extensions::ShellExtensions>(
         &self,
         params: &ExternalCmdParams<'_, SE>,
@@ -77,6 +92,9 @@ impl CmdExecFilter for RecordingDenier {
         let existing = std::fs::read_to_string(&self.record).unwrap_or_default();
         std::fs::write(&self.record, existing + &line).unwrap();
 
+        if self.deny_at_setup {
+            return Ok(());
+        }
         Err(brush_core::ErrorKind::FailedToExecuteCommand(
             params.command.program().to_string_lossy().into_owned(),
             std::io::Error::new(
@@ -103,6 +121,7 @@ async fn exec_interceptor_child() {
     let policy = RecordingDenier {
         record: dir.join("record"),
         seen: Arc::new(Mutex::new(0)),
+        deny_at_setup: std::env::var_os("BRUSH_EXEC_TEST_DENY_AT_SETUP").is_some(),
     };
 
     let builtins =
@@ -155,11 +174,20 @@ impl ChildRun {
 /// Runs `script` in a dedicated child process. The `MARKER` placeholder in the script is
 /// replaced with a path inside the child's scratch directory that nothing else creates.
 fn run_in_child(script: &str) -> Result<ChildRun> {
+    run_with_setup(script, false)
+}
+
+fn run_with_setup(script: &str, deny_at_setup: bool) -> Result<ChildRun> {
     let dir = tempfile::tempdir()?;
     let marker = dir.path().join("marker");
     let script = script.replace(MARKER, &marker.display().to_string());
 
-    let output = std::process::Command::new(std::env::current_exe()?)
+    let mut command = std::process::Command::new(std::env::current_exe()?);
+    command.env_remove("BRUSH_EXEC_TEST_DENY_AT_SETUP");
+    if deny_at_setup {
+        command.env("BRUSH_EXEC_TEST_DENY_AT_SETUP", "1");
+    }
+    let output = command
         .args(["exec_interceptor_child", "--exact", "--test-threads=1"])
         .env(CHILD_DIR_ENV, dir.path())
         .env(CHILD_SCRIPT_ENV, &script)
@@ -256,3 +284,19 @@ fn fixture_can_create_the_marker_when_unconfined() -> Result<()> {
     );
     Ok(())
 }
+
+/// Final authorization alone does not install a thread-scoped restriction.
+#[test]
+fn exec_builtin_runs_setup_before_replacing_the_process() -> Result<()> {
+    let run = run_with_setup("exec /usr/bin/touch @MARKER@", true)?;
+    assert!(!run.marker().exists());
+    assert_eq!(run.consultations, 1);
+    assert_ne!(run.exit_code, Some(0));
+    assert_eq!(
+        std::fs::read_to_string(run.dir.path().join("record.setup"))?,
+        "entered"
+    );
+    Ok(())
+}
+
+// Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 22:38 EST | Date: 2026-12-25

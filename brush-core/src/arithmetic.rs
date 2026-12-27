@@ -47,6 +47,23 @@ pub enum EvalError {
     /// Expression recursion level exceeded.
     #[error("expression recursion level exceeded")]
     RecursionLimitExceeded,
+
+    /// A terminating error (see [`crate::Error::into_terminating`]) came up while expanding
+    /// or tracing the expression.
+    #[error(transparent)]
+    Terminated(Box<crate::error::Error>),
+}
+
+impl EvalError {
+    /// Returns what evaluation should fail with, after `error` came up in it: `error`
+    /// itself if it's terminating, or else what `otherwise` returns.
+    fn from_error(error: crate::error::Error, otherwise: impl FnOnce() -> Self) -> Self {
+        if error.is_terminating() {
+            Self::Terminated(Box::new(error))
+        } else {
+            otherwise()
+        }
+    }
 }
 
 /// Trait implemented by arithmetic expressions that can be evaluated.
@@ -96,7 +113,11 @@ pub(crate) async fn expand_and_eval(
     };
     let expanded_self = expansion::basic_expand_word_with_options(shell, params, expr, &options)
         .await
-        .map_err(|_e| EvalError::FailedToExpandExpression(expr.to_owned()))?;
+        .map_err(|error| {
+            EvalError::from_error(error, || {
+                EvalError::FailedToExpandExpression(expr.to_owned())
+            })
+        })?;
 
     // Now parse.
     let expr = brush_parser::arithmetic::parse(&expanded_self)
@@ -106,7 +127,8 @@ pub(crate) async fn expand_and_eval(
     if trace_if_needed && shell.options().print_commands_and_arguments {
         shell
             .trace_command(params, std::format!("(( {expr} ))"))
-            .await;
+            .await
+            .map_err(|error| EvalError::Terminated(Box::new(error)))?;
     }
 
     // Now evaluate.

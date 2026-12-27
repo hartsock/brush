@@ -442,7 +442,7 @@ dependencies = [
 
 [[package]]
 name = "brush-ocap-builtins"
-version = "0.3.0-rc.1"
+version = "0.3.0-rc.2"
 dependencies = [
  "anyhow",
  "brush-ocap-core",
@@ -467,7 +467,7 @@ dependencies = [
 
 [[package]]
 name = "brush-ocap-core"
-version = "0.6.0-rc.1"
+version = "0.6.0-rc.2"
 dependencies = [
  "anyhow",
  "async-recursion",
@@ -510,7 +510,7 @@ dependencies = [
 
 [[package]]
 name = "brush-ocap-coreutils-builtins"
-version = "0.2.0-rc.1"
+version = "0.2.0-rc.2"
 dependencies = [
  "uu_arch",
  "uu_b2sum",
@@ -599,7 +599,7 @@ dependencies = [
 
 [[package]]
 name = "brush-ocap-parser"
-version = "0.5.0-rc.1"
+version = "0.5.0-rc.2"
 dependencies = [
  "anyhow",
  "arbitrary",

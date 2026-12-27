@@ -73,6 +73,42 @@ pub enum PostFilterResult<O> {
 /// Output type for simple command execution.
 pub type SimpleCmdOutput = Result<ExecutionSpawnResult, error::Error>;
 
+/// One synchronous restriction to install on a fresh thread immediately
+/// before it launches a single external program. Use only thread-local
+/// restrictions that the new process inherits.
+pub type SpawnSetup = Box<dyn FnOnce() -> Result<(), error::Error> + Send>;
+
+/// Launch one program with the restrictions selected by
+/// [`CmdExecFilter::spawn_setup`]. Call this only after final authorization.
+///
+/// The normal path invokes `launch` directly. For a restricted launch, the
+/// synchronous operation runs on a disposable thread so a one-way change to
+/// its permissions cannot affect the parent shell or a later pipeline stage.
+/// The returned child still belongs to the caller. A failed setup or thread
+/// creation is a terminating error. No user callback runs after fork.
+pub fn with_spawn_setup<T: Send>(
+    setup: Option<SpawnSetup>,
+    launch: impl FnOnce() -> T + Send,
+) -> Result<T, error::Error> {
+    let Some(setup) = setup else {
+        return Ok(launch());
+    };
+    let runtime = tokio::runtime::Handle::try_current().ok();
+    std::thread::scope(|scope| {
+        let task = std::thread::Builder::new()
+            .spawn_scoped(scope, move || {
+                let _guard = runtime.as_ref().map(tokio::runtime::Handle::enter);
+                setup().map_err(error::Error::into_terminating)?;
+                Ok(launch())
+            })
+            .map_err(|err| error::Error::from(err).into_terminating())?;
+        match task.join() {
+            Ok(result) => result,
+            Err(payload) => std::panic::resume_unwind(payload),
+        }
+    })
+}
+
 /// Output type for external command execution.
 pub type ExternalCmdOutput = Result<ExecutionSpawnResult, error::Error>;
 
@@ -326,51 +362,7 @@ impl<'a, SE: ShellExtensions> SourceScriptParams<'a, SE> {
 // External command builder (introspectable)
 //
 
-/// An explicitly owned descriptor capability delegated to one Unix child.
-///
-/// This does not open a path or expose an ambient descriptor: the caller must
-/// already own the source. Standard streams retain the shell's redirections.
-#[cfg(unix)]
-#[derive(Clone, Debug)]
-pub struct DelegatedFd {
-    target: crate::ShellFd,
-    source: std::sync::Arc<std::fs::File>,
-}
-
-#[cfg(unix)]
-impl DelegatedFd {
-    /// Owns a source descriptor for delegation to a child descriptor above stderr.
-    pub fn new(target: crate::ShellFd, source: std::os::fd::OwnedFd) -> Result<Self, error::Error> {
-        if target <= crate::openfiles::OpenFiles::STDERR_FD || target == crate::ShellFd::MAX {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "delegated descriptor target must be above stderr and below the mapping sentinel",
-            )
-            .into());
-        }
-        // OwnedFd by itself does not imply CLOEXEC (for example, dup() clears
-        // it). Its safe clone operation atomically creates a CLOEXEC descriptor;
-        // close the original before returning so unrelated spawns cannot inherit
-        // an ambient source retained by this capability.
-        let private_source = source.try_clone()?;
-        drop(source);
-        Ok(Self {
-            target,
-            source: std::sync::Arc::new(private_source.into()),
-        })
-    }
-
-    /// Returns the descriptor number requested in the child.
-    pub const fn target(&self) -> crate::ShellFd {
-        self.target
-    }
-
-    /// Borrows the owned source capability for final policy inspection.
-    pub fn source(&self) -> std::os::fd::BorrowedFd<'_> {
-        use std::os::fd::AsFd as _;
-        self.source.as_fd()
-    }
-}
+pub use crate::sys::fd::DelegatedFd;
 
 /// An introspectable command builder for external process execution.
 ///
@@ -394,7 +386,6 @@ pub struct ExternalCommand {
     envs: Vec<(std::ffi::OsString, std::ffi::OsString)>,
     current_dir: Option<std::path::PathBuf>,
     env_clear: bool,
-    #[cfg(unix)]
     delegated_fds: Vec<DelegatedFd>,
 }
 
@@ -408,7 +399,6 @@ impl ExternalCommand {
             envs: Vec::new(),
             current_dir: None,
             env_clear: false,
-            #[cfg(unix)]
             delegated_fds: Vec::new(),
         }
     }
@@ -486,7 +476,7 @@ impl ExternalCommand {
         key: impl AsRef<std::ffi::OsStr>,
         val: impl AsRef<std::ffi::OsStr>,
     ) -> &mut Self {
-        #[cfg(windows)]
+        #[cfg(windows)] // ast-grep-ignore: platform-cfg-outside-sys
         {
             // Windows treats environment keys case-insensitively. Let the
             // standard command builder normalize them so final authorization
@@ -500,7 +490,7 @@ impl ExternalCommand {
                 .filter_map(|(name, value)| value.map(|value| (name.to_owned(), value.to_owned())))
                 .collect();
         }
-        #[cfg(not(windows))]
+        #[cfg(not(windows))] // ast-grep-ignore: platform-cfg-outside-sys
         {
             if let Some((_, value)) = self.envs.iter_mut().find(|(name, _)| name == key.as_ref()) {
                 val.as_ref().clone_into(value);
@@ -521,13 +511,13 @@ impl ExternalCommand {
     /// Delegates an already-owned descriptor to this child only.
     ///
     /// The final authorization hook sees every delegation. Duplicate targets
-    /// and collisions with shell redirections fail before the child is spawned.
-    #[cfg(unix)]
+    /// and collisions with shell redirections fail before the child is spawned. Only
+    /// Unix has descriptors to delegate; elsewhere, no [`DelegatedFd`] can be made.
     pub fn delegate_fd(&mut self, descriptor: DelegatedFd) -> Result<&mut Self, error::Error> {
         if self
             .delegated_fds
             .iter()
-            .any(|fd| fd.target == descriptor.target)
+            .any(|fd| fd.target() == descriptor.target())
         {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
@@ -540,12 +530,12 @@ impl ExternalCommand {
     }
 
     /// Returns the exact descriptor capabilities proposed for the child.
-    #[cfg(unix)]
     pub fn delegated_fds(&self) -> &[DelegatedFd] {
         &self.delegated_fds
     }
 
-    /// Converts this into a `std::process::Command`.
+    /// Converts this into a `std::process::Command`, on platforms that can start one.
+    #[cfg(any(unix, windows))] // ast-grep-ignore: platform-cfg-outside-sys
     pub fn into_std_command(self) -> Result<std::process::Command, error::Error> {
         use crate::sys::commands::CommandExt as _;
         use crate::sys::commands::CommandFdInjectionExt as _;
@@ -577,29 +567,19 @@ impl ExternalCommand {
 
     /// Adds the descriptors delegated to the command to those its process is to have
     /// open. Fails if one would replace a redirection.
-    #[allow(
-        unused_variables,
-        clippy::unused_self,
-        clippy::unnecessary_wraps,
-        reason = "explicit delegation is currently Unix-specific"
-    )]
     pub(crate) fn delegate_fds_to(
         &self,
         open_files: &mut crate::openfiles::OpenFiles,
     ) -> Result<(), error::Error> {
-        #[cfg(unix)]
         for delegated in &self.delegated_fds {
-            if open_files.try_fd(delegated.target).is_some() {
+            if open_files.try_fd(delegated.target()).is_some() {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
                     "delegated descriptor collides with a shell redirection",
                 )
                 .into());
             }
-            open_files.set_fd(
-                delegated.target,
-                crate::openfiles::OpenFile::File(delegated.source.clone()),
-            );
+            open_files.set_fd(delegated.target(), delegated.open_file());
         }
         Ok(())
     }
@@ -687,6 +667,15 @@ pub trait CmdExecFilter: Clone + Default + Send + Sync + 'static {
         _params: &ExternalCmdParams<'_, SE>,
     ) -> impl std::future::Future<Output = Result<(), error::Error>> + Send {
         async { Ok(()) }
+    }
+
+    /// Selects an optional restriction for the immutable, authorized command.
+    ///
+    /// Brush runs the returned closure on a fresh thread before spawn or
+    /// process replacement. Errors stop execution. The default keeps the
+    /// direct launch path. Do not mutate process-wide state in the closure.
+    fn spawn_setup(&self, _command: &ExternalCommand) -> Option<SpawnSetup> {
+        None
     }
 
     /// Observes a successfully spawned child and the exact authorized command.
@@ -858,6 +847,18 @@ impl<First: FileOpenFilter, Second: FileOpenFilter> FileOpenFilter for FilterSta
 }
 
 impl<First: CmdExecFilter, Second: CmdExecFilter> CmdExecFilter for FilterStack<First, Second> {
+    fn spawn_setup(&self, command: &ExternalCommand) -> Option<SpawnSetup> {
+        let first = self.first.spawn_setup(command);
+        let second = self.second.spawn_setup(command);
+        match (first, second) {
+            (None, only) | (only, None) => only,
+            (Some(a), Some(b)) => Some(Box::new(move || {
+                a()?;
+                b()
+            })),
+        }
+    }
+
     async fn external_cmd_spawned(
         &self,
         command: &ExternalCommand,
@@ -1090,7 +1091,7 @@ mod tests {
     use crate::Shell;
     use crate::extensions::DefaultShellExtensions;
 
-    #[cfg(windows)]
+    #[cfg(windows)] // ast-grep-ignore: platform-cfg-outside-sys
     #[test]
     fn external_command_environment_matches_windows_key_identity() {
         let mut command = ExternalCommand::new("fixture");
@@ -1114,7 +1115,7 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
+    #[cfg(unix)] // ast-grep-ignore: platform-cfg-outside-sys
     #[test]
     fn external_command_environment_preserves_distinct_unix_key_case() {
         let mut command = ExternalCommand::new("fixture");
@@ -1740,3 +1741,5 @@ mod tests {
         Ok(())
     }
 }
+
+// Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 22:38 EST | Date: 2026-12-25

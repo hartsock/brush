@@ -477,10 +477,19 @@ cases:
       { set -x; f; set +x; } 2>&1
 
   - name: "PS4 with command substitution"
-    skip: true # hangs: brush traces the substitution's commands, expanding PS4 again without end
     stdin: |
       PS4='+$(echo sub)> '
       { set -x; echo "traced"; set +x; } 2>&1
+
+  - name: "Commands PS4 runs aren't traced"
+    stdin: |
+      PS4='$(:)+ '
+      set -x
+      echo hi
+      set +x
+      PS4='$(set +x; echo a) '
+      set -x
+      echo there
 
   - name: "PS4 with working dir holding expansion characters"
     stdin: |

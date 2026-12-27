@@ -349,7 +349,7 @@ pub fn compose_filtered_launch_request<SE: extensions::ShellExtensions>(
 ///
 /// * `context` - The execution context in which the command runs.
 /// * `command` - The authorized command.
-#[cfg(any(unix, windows))]
+#[cfg(any(unix, windows))] // ast-grep-ignore: platform-cfg-outside-sys
 #[allow(
     clippy::needless_pass_by_value,
     reason = "an authorized command is used up by launching it"
@@ -566,7 +566,9 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
             if let Some(func_registration) =
                 self.shell.funcs().get(self.command_name.as_str()).cloned()
             {
-                return self.execute_via_function(func_registration).await;
+                // Boxed, as is starting a process below, so that the future that every
+                // command allocates only needs room to run a builtin.
+                return Box::pin(self.execute_via_function(func_registration)).await;
             }
         }
 
@@ -589,7 +591,7 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
         };
 
         if let Some(path) = path {
-            self.execute_via_external(&path).await
+            Box::pin(self.execute_via_external(&path)).await
         } else {
             // Bash updates $_ even when the command is not found, so mirror
             // that here before reporting the error.
@@ -916,7 +918,9 @@ pub(crate) async fn execute_external_command(
         request.args.join(OsStr::new(" ")).display()
     );
 
-    match context.shell.process_launcher().spawn(request) {
+    let setup = context.shell.cmd_exec_filter().spawn_setup(command);
+    let launcher = context.shell.process_launcher();
+    match crate::filter::with_spawn_setup(setup, || launcher.spawn(request))? {
         Ok(mut child) => {
             register_child(&context, command, &mut child).await?;
             Ok(ExecutionSpawnResult::StartedProcess(child))

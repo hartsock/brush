@@ -130,9 +130,10 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for ExecCommand {
             }
         };
 
+        let setup = context.shell.cmd_exec_filter().spawn_setup(&ext_cmd);
         let request = commands::compose_filtered_launch_request(&context, &ext_cmd)?;
-
-        let exec_error = context.shell.process_launcher().exec(request);
+        let launcher = context.shell.process_launcher();
+        let exec_error = brush_core::filter::with_spawn_setup(setup, || launcher.exec(request))?;
 
         if exec_error.kind() == std::io::ErrorKind::NotFound {
             Ok(ExecutionExitCode::NotFound.into())
@@ -141,3 +142,5 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for ExecCommand {
         }
     }
 }
+
+// Model: gpt-6.3-astra | Harness: Codex CLI | Operator: Shawn Hartsock | Time: 22:38 EST | Date: 2026-12-25

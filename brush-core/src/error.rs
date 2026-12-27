@@ -446,7 +446,11 @@ impl Error {
     /// `source` and `eval`.
     pub fn is_terminating(&self) -> bool {
         self.terminating
-            || matches!(&*self.kind, ErrorKind::BuiltinError(inner, _) if inner.is_terminating())
+            || match &*self.kind {
+                ErrorKind::BuiltinError(inner, _) => inner.is_terminating(),
+                ErrorKind::EvalError(crate::arithmetic::EvalError::Terminated(_)) => true,
+                _ => false,
+            }
     }
 
     /// Marks this error as fatal.

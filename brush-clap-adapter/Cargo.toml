@@ -18,7 +18,7 @@ bench = false
 workspace = true
 
 [dependencies]
-brush-core = { package = "brush-ocap-core", version = "=0.6.0-rc.1", path = "../brush-core" }
+brush-core = { package = "brush-ocap-core", version = "=0.6.0-rc.2", path = "../brush-core" }
 clap = { version = "4.6.0", features = ["derive", "wrap_help"] }
 
 [dev-dependencies]

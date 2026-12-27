@@ -180,7 +180,15 @@ mod final_authorization {
             &self,
             mut params: ExternalCmdParams<'a, SE>,
         ) -> PreFilterResult<ExternalCmdParams<'a, SE>, ExternalCmdOutput> {
-            params.command.set_program(&self.program).arg(&self.marker);
+            // The shell, as it works by any name. A multi-call `touch` doesn't.
+            params
+                .command
+                .set_program(&self.program)
+                .set_argv0("sh")
+                .arg("-c")
+                .arg(": > \"$1\"")
+                .arg("sh")
+                .arg(&self.marker);
             PreFilterResult::Continue(params)
         }
     }
@@ -202,7 +210,7 @@ mod final_authorization {
         let marker = dir
             .path()
             .join(std::ffi::OsString::from_vec(b"marker-\xfe".to_vec()));
-        symlink("/usr/bin/touch", &program)?;
+        symlink("/bin/sh", &program)?;
         let mut shell = brush_core::Shell::builder_with_extensions::<Extensions>()
             .cmd_exec_filter(NativePathRewrite {
                 program,
